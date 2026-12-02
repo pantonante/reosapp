@@ -13,7 +13,7 @@
 		Settings,
 		FolderPlus,
 		Sparkles,
-		CalendarClock
+		ListTodo
 	} from 'lucide-svelte';
 
 	let value = $state('');
@@ -30,7 +30,7 @@
 
 	const navActions = [
 		{ label: 'Inbox', icon: Inbox, run: () => goto('/') },
-		{ label: 'Queue', icon: CalendarClock, run: () => goto('/queue') },
+		{ label: 'Queue', icon: ListTodo, run: () => goto('/queue') },
 		{ label: 'Library', icon: Library, run: () => goto('/library') },
 		{ label: 'Threads', icon: Layers, run: () => goto('/threads') },
 		{ label: 'Settings', icon: Settings, run: () => goto('/settings') }
