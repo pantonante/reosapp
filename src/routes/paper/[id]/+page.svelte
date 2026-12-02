@@ -859,7 +859,7 @@
 							{/if}
 						</span>
 						{#if isCurrent}
-							<span class="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+							<span class="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
 								<Check class="h-3 w-3" /> current
 							</span>
 						{/if}
