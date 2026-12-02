@@ -1,10 +1,34 @@
 import Database from '@tauri-apps/plugin-sql';
 import type { Paper, SummaryMeta, Thread, ThreadPaper } from '$lib/types';
+import { loadConfig } from './config';
 
 let _db: Database | null = null;
+
+// pdfPath is stored relative to the papers folder (e.g.
+// `threads/<slug>/papers/<arxivId>/paper.pdf`) so the library keeps working
+// when the folder moves or is picked again in Settings. Paper objects outside
+// this module always carry the absolute path.
+async function papersRoot(): Promise<string | null> {
+	const { papersDir } = await loadConfig();
+	return papersDir ? papersDir.replace(/\/+$/, '') : null;
+}
+
+function toStoredPdfPath(path: string, root: string | null): string {
+	if (!path.startsWith('/')) return path;
+	if (root && path.startsWith(root + '/')) return path.slice(root.length + 1);
+	// Absolute path under some other (old) papers folder: keep the part from
+	// `threads/` on, which is the same in every copy of the library.
+	const i = path.lastIndexOf('/threads/');
+	return i >= 0 ? path.slice(i + 1) : path;
+}
+
+function resolvePdfPath(stored: string, root: string | null): string {
+	if (!stored || stored.startsWith('/') || !root) return stored;
+	return `${root}/${stored}`;
+}
 let _ready: Promise<Database> | null = null;
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS papers (
@@ -104,6 +128,21 @@ export async function getDb(): Promise<Database> {
 		} catch {
 			// no-op
 		}
+		// Older builds stored absolute pdfPaths: rewrite them as relative.
+		try {
+			const root = await papersRoot();
+			const rows = await db.select<{ id: string; pdfPath: string }[]>(
+				`SELECT id, pdfPath FROM papers WHERE pdfPath LIKE '/%'`
+			);
+			for (const r of rows) {
+				const rel = toStoredPdfPath(r.pdfPath, root);
+				if (rel !== r.pdfPath) {
+					await db.execute('UPDATE papers SET pdfPath = ? WHERE id = ?', [rel, r.id]);
+				}
+			}
+		} catch (e) {
+			console.warn('pdfPath migration failed', e);
+		}
 		await db.execute('INSERT OR REPLACE INTO _meta(key, value) VALUES(?, ?)', [
 			'schemaVersion',
 			String(SCHEMA_VERSION)
@@ -114,7 +153,7 @@ export async function getDb(): Promise<Database> {
 	return _ready;
 }
 
-function rowToPaper(row: Record<string, unknown>): Paper {
+function rowToPaper(row: Record<string, unknown>, root: string | null): Paper {
 	return {
 		id: row.id as string,
 		arxivId: row.arxivId as string,
@@ -126,7 +165,7 @@ function rowToPaper(row: Record<string, unknown>): Paper {
 		tags: JSON.parse((row.tags as string) || '[]'),
 		readingStatus: (row.readingStatus as Paper['readingStatus']) ?? 'unread',
 		rating: row.rating == null ? null : Number(row.rating),
-		pdfPath: (row.pdfPath as string) ?? '',
+		pdfPath: resolvePdfPath((row.pdfPath as string) ?? '', root),
 		arxivUrl: (row.arxivUrl as string) ?? '',
 		addedAt: (row.addedAt as string) ?? new Date().toISOString(),
 		links: JSON.parse((row.links as string) || '[]'),
@@ -168,7 +207,8 @@ export const db = {
 		const rows = await conn.select<Record<string, unknown>[]>(
 			'SELECT * FROM papers ORDER BY addedAt DESC'
 		);
-		return rows.map(rowToPaper);
+		const root = await papersRoot();
+		return rows.map((r) => rowToPaper(r, root));
 	},
 
 	async getPaper(id: string): Promise<Paper | null> {
@@ -177,11 +217,12 @@ export const db = {
 			'SELECT * FROM papers WHERE id = ? OR arxivId = ?',
 			[id, id]
 		);
-		return rows[0] ? rowToPaper(rows[0]) : null;
+		return rows[0] ? rowToPaper(rows[0], await papersRoot()) : null;
 	},
 
 	async addPaper(p: Paper): Promise<void> {
 		const conn = await getDb();
+		const pdfPath = toStoredPdfPath(p.pdfPath ?? '', await papersRoot());
 		await conn.execute(
 			`INSERT INTO papers(id, arxivId, title, authors, abstract, publishedDate, categories, tags, readingStatus, rating, pdfPath, arxivUrl, addedAt, links, sourceUrl, threadId, orderInThread, contextNote, queuedAt, dueDate)
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -214,7 +255,7 @@ export const db = {
 				JSON.stringify(p.tags),
 				p.readingStatus,
 				p.rating,
-				p.pdfPath,
+				pdfPath,
 				p.arxivUrl,
 				p.addedAt,
 				JSON.stringify(p.links ?? []),

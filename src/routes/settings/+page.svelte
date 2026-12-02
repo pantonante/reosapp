@@ -36,9 +36,16 @@
 			multiple: false,
 			title: 'Choose your papers folder'
 		});
-		if (typeof result === 'string') {
-			await config.update({ papersDir: result });
-		}
+		if (typeof result === 'string') await setPapersDir(result);
+	}
+
+	// PDF paths are stored relative to this folder, so reloading the papers
+	// re-points them at the new location; no rebuild needed for a copy of the
+	// same library (e.g. moving it to Google Drive).
+	async function setPapersDir(dir: string | null) {
+		if (dir === config.value.papersDir) return;
+		await config.update({ papersDir: dir });
+		await papers.reload();
 	}
 
 	async function doRebuild() {
@@ -198,8 +205,8 @@
 		<div class="mt-3 flex flex-wrap gap-2">
 			<Input
 				value={config.value.papersDir ?? ''}
-				oninput={(e: Event) =>
-					config.update({ papersDir: (e.target as HTMLInputElement).value || null })}
+				onchange={(e: Event) =>
+					setPapersDir((e.target as HTMLInputElement).value.trim() || null)}
 				placeholder="/Users/you/Documents/reos"
 				class="min-w-0 flex-1 font-mono text-xs"
 			/>

@@ -16,7 +16,10 @@ matches the parent app's filesystem-as-source-of-truth model
 (`<papersDir>/threads/<slug>/papers/<arxivId>/{paper.pdf,meta.json,notes.md}`).
 
 Settings are saved to `~/.reos/config.json`. The SQLite cache lives at
-`~/.reos/cache/reos.db` and is rebuildable from the settings page.
+`~/Library/Application Support/ai.relari.reos/reos.db` and is rebuildable from
+the settings page. It stores PDF paths relative to the papers folder, so the
+folder can be moved (e.g. to Google Drive) and re-picked in Settings without a
+rebuild.
 
 ## Build
 
