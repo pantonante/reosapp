@@ -143,7 +143,9 @@ export async function writePaperMeta(threadSlug: string, p: Paper): Promise<void
 		links: p.links,
 		sourceUrl: p.sourceUrl,
 		orderInThread: p.orderInThread,
-		contextNote: p.contextNote
+		contextNote: p.contextNote,
+		queuedAt: p.queuedAt || undefined,
+		dueDate: p.queuedAt ? p.dueDate || undefined : undefined
 	};
 	await writeTextFile(await join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
 }

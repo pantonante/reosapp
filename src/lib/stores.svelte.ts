@@ -48,6 +48,11 @@ function createPapersStore() {
 			const current = items.find((i) => i.id === id);
 			if (!current) return;
 			const next = { ...current, ...patch };
+			// Finishing a paper takes it off the reading Queue.
+			if (patch.readingStatus === 'read' && next.queuedAt && !('queuedAt' in patch)) {
+				next.queuedAt = undefined;
+				next.dueDate = undefined;
+			}
 			items = items.map((i) => (i.id === id ? next : i));
 			const slug = next.threadId ?? INBOX_SLUG;
 			await writePaperMeta(slug, next);
@@ -67,6 +72,21 @@ function createPapersStore() {
 			// The DB cascade drops thread_papers rows; mirror it in memory so the
 			// next threads.update doesn't re-insert a dangling paperId.
 			threads.forgetPaper(id);
+		},
+		/** Put a paper on the reading Queue (or just change its due date if already there). */
+		async enqueue(id: string, dueDate?: string | null) {
+			const current = items.find((i) => i.id === id);
+			if (!current) return;
+			await this.update(id, {
+				queuedAt: current.queuedAt ?? new Date().toISOString(),
+				dueDate: dueDate === undefined ? current.dueDate : dueDate || undefined
+			});
+		},
+		async dequeue(id: string) {
+			await this.update(id, { queuedAt: undefined, dueDate: undefined });
+		},
+		async setDueDate(id: string, dueDate: string | null) {
+			await this.enqueue(id, dueDate);
 		},
 		// Moves a paper between threads (or to/from inbox). Handles disk relocation,
 		// thread membership on both sides, and the paper's own threadId/pdfPath.

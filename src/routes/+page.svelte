@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { papers, summaryMeta } from '$lib/stores.svelte';
 	import PaperCard from '$lib/components/PaperCard.svelte';
+	import QueueButton from '$lib/components/QueueButton.svelte';
 	import { goto } from '$app/navigation';
 	import { Badge, Button } from '$lib/components/ui';
 	import { Plus, Sparkles, Trash2 } from 'lucide-svelte';
@@ -142,6 +143,7 @@
 						onclick={(e) => open(p.id, e)}
 						onmiddleclick={() => openInBackground(p.id)}
 					/>
+					<QueueButton paper={p} class="absolute right-8 top-2 opacity-0 group-hover:opacity-100" />
 					<button
 						class="absolute right-2 top-2 rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
 						onclick={() => deletePaper(p.id)}
@@ -164,7 +166,7 @@
 						<th class="px-3 py-2 text-left font-medium">Added</th>
 						<th class="px-3 py-2 text-left font-medium">Status</th>
 						<th class="px-3 py-2 text-left font-medium">Rating</th>
-						<th class="w-8 px-2 py-2"><span class="sr-only">Actions</span></th>
+						<th class="w-14 px-2 py-2"><span class="sr-only">Actions</span></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -200,7 +202,8 @@
 							<td class="whitespace-nowrap px-3 py-2 text-xs text-amber-500">
 								{p.rating ? '★'.repeat(p.rating) : '—'}
 							</td>
-							<td class="px-2 py-2">
+							<td class="whitespace-nowrap px-2 py-2">
+								<QueueButton paper={p} class="opacity-0 group-hover:opacity-100" />
 								<button
 									class="rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
 									onclick={(e) => {

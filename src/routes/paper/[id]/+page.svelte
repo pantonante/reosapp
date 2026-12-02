@@ -14,7 +14,9 @@
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import { extractPdfMetadata } from '$lib/tauri/extract';
 	import { ask, open as openDialog } from '@tauri-apps/plugin-dialog';
-	import { ExternalLink, FolderOpen, Copy, Star, FileText, Globe, Sparkles, MessageSquare, PanelRight, Inbox, Check, ArrowRightLeft, Github, Trash2, RotateCw, Share, FileUp, Loader2 } from 'lucide-svelte';
+	import { ExternalLink, FolderOpen, Copy, Star, FileText, Globe, Sparkles, MessageSquare, PanelRight, Inbox, Check, ArrowRightLeft, Github, Trash2, RotateCw, Share, FileUp, Loader2, CalendarClock, ListPlus, X } from 'lucide-svelte';
+	import { dayFromToday, dueState, dueTone, formatDue } from '$lib/queue';
+	import { cn } from '$lib/utils/cn';
 	import type { Paper, ReadingStatus } from '$lib/types';
 
 	const id = $derived(page.params.id!);
@@ -240,6 +242,11 @@
 	async function setStatus(status: ReadingStatus) {
 		if (!paper) return;
 		await papers.update(paper.id, { readingStatus: status });
+	}
+
+	async function setDue(day: string | null) {
+		if (!paper) return;
+		await papers.setDueDate(paper.id, day);
 	}
 
 	async function setRating(r: number) {
@@ -582,6 +589,48 @@
 											</Button>
 										{/each}
 									</div>
+								</div>
+
+								<div>
+									<div class="text-[10px] uppercase tracking-wider text-muted-foreground">Queue</div>
+									{#if !paper.queuedAt}
+										<div class="mt-2 flex flex-wrap items-center gap-1">
+											<Button size="sm" variant="outline" onclick={() => papers.enqueue(paper.id)}>
+												<ListPlus class="h-3.5 w-3.5" />
+												Add to Queue
+											</Button>
+											<Button size="sm" variant="ghost" onclick={() => setDue(dayFromToday(1))}>
+												Tomorrow
+											</Button>
+											<Button size="sm" variant="ghost" onclick={() => setDue(dayFromToday(7))}>
+												Next week
+											</Button>
+										</div>
+									{:else}
+										<div class="mt-2 flex items-center gap-2">
+											<CalendarClock class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+											<Input
+												type="date"
+												value={paper.dueDate ?? ''}
+												onchange={(e) => setDue((e.currentTarget as HTMLInputElement).value || null)}
+												class="h-8 flex-1 text-xs"
+												aria-label="Due date"
+											/>
+											<Button
+												size="icon"
+												variant="ghost"
+												class="h-8 w-8 shrink-0"
+												onclick={() => papers.dequeue(paper.id)}
+												title="Remove from Queue"
+												aria-label="Remove from Queue"
+											>
+												<X class="h-3.5 w-3.5" />
+											</Button>
+										</div>
+										<p class={cn('mt-1 text-[10px]', paper.dueDate ? dueTone(dueState(paper.dueDate)) : 'text-muted-foreground')}>
+											{paper.dueDate ? `Due ${formatDue(paper.dueDate).toLowerCase()}` : 'In Queue · no due date'} · leaves the Queue when marked read.
+										</p>
+									{/if}
 								</div>
 
 								<div>

@@ -24,6 +24,7 @@
 	} from 'lucide-svelte';
 	import type { ReadingStatus, Thread, ThreadStatus } from '$lib/types';
 	import PaperCard from '$lib/components/PaperCard.svelte';
+	import QueueButton from '$lib/components/QueueButton.svelte';
 	import { renderTitleHtml } from '$lib/utils/render-title';
 	import ThreadNotes from '$lib/components/ThreadNotes.svelte';
 	import ThreadChatList from '$lib/components/ThreadChatList.svelte';
@@ -522,6 +523,7 @@
 								onclick={(e) => openPaper(p.id, e)}
 								onmiddleclick={() => openPaperInBackground(p.id)}
 							/>
+							<QueueButton paper={p} class="absolute right-7 top-2 opacity-0 group-hover:opacity-100" />
 							<button
 								class="absolute right-2 top-2 rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
 								onclick={() => deletePaper(p.id)}
@@ -543,7 +545,7 @@
 							<th class="px-3 py-2 text-left font-medium">Published</th>
 							<th class="px-3 py-2 text-left font-medium">Status</th>
 							<th class="px-3 py-2 text-left font-medium">Rating</th>
-							<th class="w-8 px-2 py-2"><span class="sr-only">Actions</span></th>
+							<th class="w-14 px-2 py-2"><span class="sr-only">Actions</span></th>
 						</tr>
 					</thead>
 					<tbody>
@@ -579,7 +581,8 @@
 									<td class="whitespace-nowrap px-3 py-2 text-xs text-amber-500">
 										{p.rating ? '★'.repeat(p.rating) : '—'}
 									</td>
-									<td class="px-2 py-2">
+									<td class="whitespace-nowrap px-2 py-2">
+										<QueueButton paper={p} class="opacity-0 group-hover:opacity-100" />
 										<button
 											class="rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
 											onclick={(e) => {
@@ -637,6 +640,7 @@
 											onclick={(e) => openPaper(p.id, e)}
 											onmiddleclick={() => openPaperInBackground(p.id)}
 										/>
+										<QueueButton paper={p} class="absolute right-7 top-2 opacity-0 group-hover:opacity-100" />
 										<button
 											class="absolute right-2 top-2 rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
 											onclick={() => deletePaper(p.id)}

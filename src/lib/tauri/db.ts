@@ -4,7 +4,7 @@ import type { Paper, SummaryMeta, Thread, ThreadPaper } from '$lib/types';
 let _db: Database | null = null;
 let _ready: Promise<Database> | null = null;
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS papers (
@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS papers (
 	sourceUrl TEXT NOT NULL DEFAULT '',
 	threadId TEXT,
 	orderInThread INTEGER,
-	contextNote TEXT
+	contextNote TEXT,
+	queuedAt TEXT,
+	dueDate TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_papers_thread ON papers(threadId);
@@ -90,6 +92,13 @@ export async function getDb(): Promise<Database> {
 		} catch {
 			// already migrated
 		}
+		for (const col of ['queuedAt', 'dueDate']) {
+			try {
+				await db.execute(`ALTER TABLE papers ADD COLUMN ${col} TEXT`);
+			} catch {
+				// already migrated
+			}
+		}
 		try {
 			await db.execute(`CREATE INDEX IF NOT EXISTS idx_threads_parent ON threads(parentId)`);
 		} catch {
@@ -124,7 +133,9 @@ function rowToPaper(row: Record<string, unknown>): Paper {
 		sourceUrl: (row.sourceUrl as string) || undefined,
 		threadId: (row.threadId as string) ?? undefined,
 		orderInThread: row.orderInThread == null ? undefined : Number(row.orderInThread),
-		contextNote: (row.contextNote as string) ?? undefined
+		contextNote: (row.contextNote as string) ?? undefined,
+		queuedAt: (row.queuedAt as string) || undefined,
+		dueDate: (row.dueDate as string) || undefined
 	};
 }
 
@@ -172,8 +183,8 @@ export const db = {
 	async addPaper(p: Paper): Promise<void> {
 		const conn = await getDb();
 		await conn.execute(
-			`INSERT INTO papers(id, arxivId, title, authors, abstract, publishedDate, categories, tags, readingStatus, rating, pdfPath, arxivUrl, addedAt, links, sourceUrl, threadId, orderInThread, contextNote)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO papers(id, arxivId, title, authors, abstract, publishedDate, categories, tags, readingStatus, rating, pdfPath, arxivUrl, addedAt, links, sourceUrl, threadId, orderInThread, contextNote, queuedAt, dueDate)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				title = excluded.title,
 				authors = excluded.authors,
@@ -189,7 +200,9 @@ export const db = {
 				sourceUrl = excluded.sourceUrl,
 				threadId = excluded.threadId,
 				orderInThread = excluded.orderInThread,
-				contextNote = excluded.contextNote`,
+				contextNote = excluded.contextNote,
+				queuedAt = excluded.queuedAt,
+				dueDate = excluded.dueDate`,
 			[
 				p.id,
 				p.arxivId,
@@ -208,7 +221,9 @@ export const db = {
 				p.sourceUrl ?? '',
 				p.threadId ?? null,
 				p.orderInThread ?? null,
-				p.contextNote ?? null
+				p.contextNote ?? null,
+				p.queuedAt || null,
+				p.queuedAt ? p.dueDate || null : null
 			]
 		);
 	},

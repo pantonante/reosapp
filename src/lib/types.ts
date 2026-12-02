@@ -24,6 +24,10 @@ export interface Paper {
 	orderInThread?: number;
 	/** Per-thread note about why this paper is in the thread. */
 	contextNote?: string;
+	/** When the paper was put on the reading Queue; absent when not queued. */
+	queuedAt?: string;
+	/** Optional Queue due date, `YYYY-MM-DD` (local calendar day). */
+	dueDate?: string;
 }
 
 export interface ThreadPaper {

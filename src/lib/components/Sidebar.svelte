@@ -1,18 +1,38 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { ui } from '$lib/stores.svelte';
+	import { papers, ui } from '$lib/stores.svelte';
 	import { cn } from '$lib/utils/cn';
-	import { Inbox, Library, Layers, Archive, Settings, Search, Network } from 'lucide-svelte';
+	import { dueState } from '$lib/queue';
+	import {
+		Inbox,
+		Library,
+		Layers,
+		Archive,
+		Settings,
+		Search,
+		Network,
+		CalendarClock
+	} from 'lucide-svelte';
 
 	type NavItem = { href: string; label: string; icon: typeof Inbox; match: (p: string) => boolean };
 
 	const items: NavItem[] = [
 		{ href: '/', label: 'Inbox', icon: Inbox, match: (p) => p === '/' },
+		{ href: '/queue', label: 'Queue', icon: CalendarClock, match: (p) => p.startsWith('/queue') },
 		{ href: '/threads', label: 'Threads', icon: Layers, match: (p) => p.startsWith('/threads') },
 		{ href: '/library', label: 'Library', icon: Library, match: (p) => p.startsWith('/library') },
 		{ href: '/graph', label: 'Graph', icon: Network, match: (p) => p.startsWith('/graph') },
 		{ href: '/archive', label: 'Archive', icon: Archive, match: (p) => p.startsWith('/archive') }
 	];
+
+	// Papers due today or overdue get a dot on the Queue rail icon.
+	const queueUrgent = $derived(
+		papers.items.filter((p) => {
+			if (!p.queuedAt) return false;
+			const s = dueState(p.dueDate);
+			return s === 'overdue' || s === 'today';
+		}).length
+	);
 </script>
 
 <aside
@@ -35,9 +55,15 @@
 			href={item.href}
 			title={item.label}
 			aria-label={item.label}
-			class={cn('rail-btn', active && 'rail-btn-active')}
+			class={cn('rail-btn relative', active && 'rail-btn-active')}
 		>
 			<Icon class="h-4 w-4" stroke-width={1.5} />
+			{#if item.href === '/queue' && queueUrgent > 0}
+				<span
+					class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-destructive"
+					aria-label={`${queueUrgent} due`}
+				></span>
+			{/if}
 		</a>
 	{/each}
 	<a

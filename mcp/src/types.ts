@@ -34,6 +34,10 @@ export interface StoredPaper {
 	sourceUrl?: string;
 	orderInThread?: number;
 	contextNote?: string;
+	/** Set while the paper is on the user's reading Queue. */
+	queuedAt?: string;
+	/** Optional Queue due date, YYYY-MM-DD. */
+	dueDate?: string;
 }
 
 export interface PaperHighlightArea {

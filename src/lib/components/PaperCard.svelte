@@ -4,6 +4,8 @@
 	import { Badge, Card } from '$lib/components/ui';
 	import { cn } from '$lib/utils/cn';
 	import { renderTitleHtml } from '$lib/utils/render-title';
+	import { dueState, dueTone, formatDue } from '$lib/queue';
+	import { CalendarClock } from 'lucide-svelte';
 
 	let {
 		paper,
@@ -65,6 +67,18 @@
 		<span class="min-w-0 truncate font-mono">{paper.arxivId}</span>
 		<span class="shrink-0">·</span>
 		<span class="shrink-0">{paper.publishedDate?.slice(0, 10) || '—'}</span>
+		{#if paper.queuedAt}
+			<span
+				class={cn(
+					'inline-flex shrink-0 items-center gap-1',
+					paper.dueDate ? dueTone(dueState(paper.dueDate)) : 'text-muted-foreground'
+				)}
+				title={paper.dueDate ? `In Queue · due ${paper.dueDate}` : 'In Queue'}
+			>
+				<CalendarClock class="h-3 w-3" />
+				{#if paper.dueDate}{formatDue(paper.dueDate)}{/if}
+			</span>
+		{/if}
 		{#if stars > 0}
 			<span class="ml-auto shrink-0 font-mono text-amber-500">
 				{'★'.repeat(stars)}{'☆'.repeat(5 - stars)}
