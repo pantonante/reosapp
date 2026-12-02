@@ -84,3 +84,52 @@ export function compareQueue(a: Paper, b: Paper): number {
 	if (!a.dueDate && b.dueDate) return 1;
 	return (a.queuedAt ?? '') < (b.queuedAt ?? '') ? -1 : 1;
 }
+
+/** Long label for a tooltip or secondary text: "Fri, Dec 4" (year added when not this year). */
+export function formatDayLong(day: string | undefined, now = today.now): string {
+	const d = day ? parseDay(day) : null;
+	if (!d) return '';
+	return d.toLocaleDateString(undefined, {
+		weekday: 'short',
+		month: 'short',
+		day: 'numeric',
+		...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' })
+	});
+}
+
+/** Status line for a queued paper: "Due today", "Due Fri", "2d overdue". */
+export function dueSentence(day: string | undefined, now = today.now): string {
+	const n = daysUntil(day, now);
+	if (n === null) return 'No due date';
+	if (n < 0) return `${-n}d overdue`;
+	if (n <= 1) return `Due ${formatDue(day, now).toLowerCase()}`;
+	return `Due ${formatDue(day, now)}`;
+}
+
+export type DuePreset = { label: string; day: string };
+
+/**
+ * Quick picks for a due date: Tomorrow, This week (Friday, offered Mon–Wed
+ * so it isn't just tomorrow) and Next week (the coming Monday). Presets
+ * landing on the same day as an earlier one are dropped.
+ */
+export function duePresets(now = today.now): DuePreset[] {
+	const dow = startOfToday(now).getDay(); // 0 = Sun … 6 = Sat
+	const toFriday = (5 - dow + 7) % 7;
+	const toMonday = (1 - dow + 7) % 7 || 7;
+	const raw: [string, number | null][] = [
+		['Tomorrow', 1],
+		['This week', dow >= 1 && dow <= 3 ? toFriday : null],
+		['Next week', toMonday]
+	];
+	const seen = new Set<string>();
+	const out: DuePreset[] = [];
+	for (const [label, offset] of raw) {
+		if (offset === null) continue;
+		const day = dayFromToday(offset, now);
+		if (seen.has(day)) continue;
+		seen.add(day);
+		out.push({ label, day });
+	}
+	return out;
+}
