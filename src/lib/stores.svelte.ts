@@ -393,6 +393,8 @@ export const ui = (() => {
 	let addPaperTargetThreadId = $state<string | null>(null);
 	let sidebarCollapsed = $state(readLocal('reos:sidebarCollapsed', false));
 	let pdfFullscreen = $state(false);
+	// Render PDF pages as light-on-dark. Global, so every paper opens the same way.
+	let pdfInverted = $state(readLocal('reos:pdfInverted', false));
 	let activePaperId = $state<string | null>(null);
 	let activeThreadId = $state<string | null>(null);
 	// Per-paper sub-view memory (pdf/summary/chat). In-memory only — resets on reload.
@@ -525,6 +527,13 @@ export const ui = (() => {
 		},
 		set pdfFullscreen(v) {
 			pdfFullscreen = v;
+		},
+		get pdfInverted() {
+			return pdfInverted;
+		},
+		set pdfInverted(v) {
+			pdfInverted = v;
+			writeLocal('reos:pdfInverted', v);
 		},
 		get activePaperId() {
 			return activePaperId;

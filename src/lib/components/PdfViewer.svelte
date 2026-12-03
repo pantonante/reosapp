@@ -38,7 +38,7 @@
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import { Button } from '$lib/components/ui';
-	import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, Minimize2, Highlighter } from 'lucide-svelte';
+	import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, Minimize2, Highlighter, Contrast } from 'lucide-svelte';
 	import { ui } from '$lib/stores.svelte';
 	import { readPaperHighlights, writePaperHighlights } from '$lib/tauri/fs';
 	import { openExternal } from '$lib/tauri/shell';
@@ -936,6 +936,17 @@
 			<Button
 				variant="ghost"
 				size="icon"
+				onclick={() => (ui.pdfInverted = !ui.pdfInverted)}
+				aria-label="Invert page colors"
+				aria-pressed={ui.pdfInverted}
+				title={ui.pdfInverted ? 'Show original colors' : 'Invert colors (light text on dark)'}
+				class={ui.pdfInverted ? 'bg-accent/15 text-accent' : ''}
+			>
+				<Contrast class="h-4 w-4" />
+			</Button>
+			<Button
+				variant="ghost"
+				size="icon"
 				onclick={() => (ui.pdfFullscreen = !ui.pdfFullscreen)}
 				aria-label="Toggle fullscreen"
 			>
@@ -963,6 +974,7 @@
 			class="space-y-4"
 			class:hidden={loading || !!error}
 			class:pdf-highlight-mode={highlightSelectionActive}
+			class:pdf-inverted={ui.pdfInverted}
 			onpointerdown={handleHighlightPointerDown}
 			role="presentation"
 		></div>
@@ -1047,6 +1059,20 @@
 		background: rgba(250, 204, 21, 0.42);
 		box-shadow: inset 0 0 0 1px rgba(202, 138, 4, 0.08);
 		mix-blend-mode: multiply;
+	}
+
+	/* Inverted reading mode. Only the page canvas is filtered, so highlights,
+	   selection and link hovers keep their real colors. hue-rotate undoes the
+	   hue flip from invert, so figures keep roughly their original colors. */
+	:global(.pdf-inverted canvas) {
+		filter: invert(1) hue-rotate(180deg);
+	}
+
+	/* multiply on a dark page darkens the highlight to near-black; draw it
+	   as a plain translucent overlay instead. */
+	:global(.pdf-inverted .paperHighlight) {
+		background: rgba(250, 204, 21, 0.3);
+		mix-blend-mode: normal;
 	}
 
 	:global(.pdfLinkLayer) {
