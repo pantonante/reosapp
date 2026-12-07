@@ -391,6 +391,8 @@ export const ui = (() => {
 	let newThreadParentId = $state<string | null>(null);
 	let bulkSummaryOpen = $state(false);
 	let addPaperTargetThreadId = $state<string | null>(null);
+	// Input to import as soon as the Add paper modal opens (e.g. from Quick Open).
+	let addPaperPrefill = $state<string | null>(null);
 	let sidebarCollapsed = $state(readLocal('reos:sidebarCollapsed', false));
 	let pdfFullscreen = $state(false);
 	// Render PDF pages as light-on-dark. Global, so every paper opens the same way.
@@ -508,6 +510,12 @@ export const ui = (() => {
 		},
 		set bulkSummaryOpen(v) {
 			bulkSummaryOpen = v;
+		},
+		get addPaperPrefill() {
+			return addPaperPrefill;
+		},
+		set addPaperPrefill(v) {
+			addPaperPrefill = v;
 		},
 		get addPaperTargetThreadId() {
 			return addPaperTargetThreadId;

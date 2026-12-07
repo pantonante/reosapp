@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { Button, Dialog, Input } from '$lib/components/ui';
 	import { canonicalizeArxivInput, extractArxivId, fetchArxivPaper, downloadArxivPdf } from '$lib/arxiv';
 	import {
@@ -84,6 +85,17 @@
 			papers: [...dest.papers, { paperId, contextNote: '', order: dest.papers.length }]
 		});
 	}
+
+	// Quick Open hands over an ID to import: fill the field and start right away.
+	$effect(() => {
+		const prefill = ui.addPaperPrefill;
+		if (!ui.addPaperOpen || !prefill) return;
+		ui.addPaperPrefill = null;
+		untrack(() => {
+			raw = prefill;
+			void importFromInput();
+		});
+	});
 
 	async function importFromInput() {
 		const trimmed = raw.trim();

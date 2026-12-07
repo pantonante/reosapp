@@ -1,7 +1,7 @@
 {
   "name": "reos-standalone",
   "private": true,
-  "version": "1.6.45",
+  "version": "1.6.46",
   "type": "module",
   "overrides": {
     "cookie": "^0.7.0",
