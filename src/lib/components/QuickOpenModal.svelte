@@ -22,6 +22,42 @@
 	);
 	const canAdd = $derived(!!fullId && !papers.items.some((p) => p.arxivId === fullId));
 
+	// Text search runs over the whole library, then caps the list. (Capping
+	// first and letting the palette filter meant only the 20 most recent
+	// papers and threads could ever match.) Every query word must appear
+	// somewhere; matches in the title rank above author/ID-only matches.
+	const LIMIT = 20;
+	const words = $derived(value.trim().toLowerCase().split(/\s+/).filter(Boolean));
+
+	function rank<T>(items: T[], title: (t: T) => string, rest: (t: T) => string): T[] {
+		if (words.length === 0) return items.slice(0, LIMIT);
+		const scored: { item: T; score: number; i: number }[] = [];
+		items.forEach((item, i) => {
+			const t = title(item).toLowerCase();
+			const hay = `${t} ${rest(item).toLowerCase()}`;
+			if (!words.every((w) => hay.includes(w))) return;
+			const titleWords = t.split(/[^\p{L}\p{N}]+/u);
+			let score = 0;
+			for (const w of words) {
+				if (t.startsWith(w)) score += 3;
+				else if (titleWords.some((tw) => tw.startsWith(w))) score += 2;
+				else if (t.includes(w)) score += 1;
+			}
+			scored.push({ item, score, i });
+		});
+		return scored
+			.sort((a, b) => b.score - a.score || a.i - b.i)
+			.slice(0, LIMIT)
+			.map((s) => s.item);
+	}
+
+	const paperMatches = $derived(
+		rank(papers.items, (p) => p.title, (p) => `${p.authors.join(' ')} ${p.arxivId ?? ''}`)
+	);
+	const threadMatches = $derived(
+		rank(threads.items, (t) => t.title, (t) => t.question ?? '')
+	);
+
 	function openPaper(id: string) {
 		run(() => {
 			ui.openPaper(id);
@@ -64,7 +100,7 @@
 		<DialogPrimitive.Content
 			class="fixed left-1/2 top-[20vh] z-50 w-full max-w-xl -translate-x-1/2 overflow-hidden rounded-lg border border-border/60 bg-card shadow-2xl"
 		>
-			<Command.Root label="Quick open" class="w-full" shouldFilter={!idQuery}>
+			<Command.Root label="Quick open" class="w-full" shouldFilter={false}>
 				<Command.Input autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"
 					bind:value
 					placeholder="Open paper or thread, or type an arXiv ID…"
@@ -109,19 +145,21 @@
 							</div>
 						{/if}
 					{:else}
-					<Command.Empty class="px-4 py-8 text-center text-sm text-muted-foreground">
-						No papers or threads match.
-					</Command.Empty>
+					{#if paperMatches.length === 0 && threadMatches.length === 0}
+						<div class="px-4 py-8 text-center text-sm text-muted-foreground">
+							No papers or threads match.
+						</div>
+					{/if}
 
-					{#if papers.items.length > 0}
+					{#if paperMatches.length > 0}
 						<Command.Group>
 							<Command.GroupHeading class="px-2 py-1 text-[10px] uppercase tracking-wider text-muted-foreground">
 								Papers
 							</Command.GroupHeading>
 							<Command.GroupItems>
-								{#each papers.items.slice(0, 20) as paper (paper.id)}
+								{#each paperMatches as paper (paper.id)}
 									<Command.Item
-										value={`paper:${paper.title} ${paper.authors.join(' ')} ${paper.arxivId}`}
+										value={`paper:${paper.id}`}
 										onSelect={() => openPaper(paper.id)}
 										class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-foreground data-selected:bg-accent/15 data-selected:text-accent"
 									>
@@ -136,15 +174,15 @@
 						</Command.Group>
 					{/if}
 
-					{#if threads.items.length > 0}
+					{#if threadMatches.length > 0}
 						<Command.Group>
 							<Command.GroupHeading class="mt-1 px-2 py-1 text-[10px] uppercase tracking-wider text-muted-foreground">
 								Threads
 							</Command.GroupHeading>
 							<Command.GroupItems>
-								{#each threads.items.slice(0, 20) as thread (thread.id)}
+								{#each threadMatches as thread (thread.id)}
 									<Command.Item
-										value={`thread:${thread.title} ${thread.question}`}
+										value={`thread:${thread.id}`}
 										onSelect={() =>
 											run(() => {
 												ui.openThread(thread.id);
