@@ -93,6 +93,23 @@
 		return ids;
 	});
 
+	// Cmd/Ctrl+N opens "Add paper" from the Inbox or a thread page, targeting
+	// that thread. Handled here rather than in ThreadView because several
+	// ThreadViews stay mounted (one per open thread tab).
+	function handleNewPaperKey(e: KeyboardEvent) {
+		if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+		if (e.key.toLowerCase() !== 'n') return;
+		const onInbox = page.url.pathname === '/';
+		if (!onInbox && !currentThreadId) return;
+		if (booting || needsWizard) return;
+		e.preventDefault();
+		if (ui.addPaperOpen || ui.commandPaletteOpen || ui.quickOpenOpen) return;
+		const thread = onInbox ? null : threads.get(currentThreadId!);
+		if (!onInbox && !thread) return;
+		ui.addPaperTargetThreadId = thread?.id ?? null;
+		ui.addPaperOpen = true;
+	}
+
 	$effect(() => {
 		const path = page.url.pathname;
 		const paperChatMatch = path.match(/^\/paper\/([^/]+)\/chat$/);
@@ -110,7 +127,12 @@
 	});
 </script>
 
-<svelte:window onkeydown={handleTextZoomKey} />
+<svelte:window
+	onkeydown={(e) => {
+		handleTextZoomKey(e);
+		handleNewPaperKey(e);
+	}}
+/>
 
 {#if booting}
 	<div class="flex min-h-screen w-full items-center justify-center text-sm text-muted-foreground">
