@@ -8,8 +8,9 @@
 	import { papers, ui } from '$lib/stores.svelte';
 	import { loadMediaBlobUrl, resolveNoteMediaPath } from '$lib/tauri/notes';
 	import { openExternal } from '$lib/tauri/shell';
+	import type { NoteOwner } from '$lib/types';
 
-	let { content, threadSlug }: { content: string; threadSlug: string } = $props();
+	let { content, owner }: { content: string; owner: NoteOwner } = $props();
 
 	function escapeAttr(s: string): string {
 		return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -87,7 +88,7 @@
 		for (const el of container.querySelectorAll<HTMLElement>('[data-note-src]')) {
 			const src = el.dataset.noteSrc!;
 			void (async () => {
-				const path = await resolveNoteMediaPath(threadSlug, src);
+				const path = await resolveNoteMediaPath(owner, src);
 				if (!path) return;
 				try {
 					el.setAttribute('src', await blobFor(path));

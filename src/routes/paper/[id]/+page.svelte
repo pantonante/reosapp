@@ -8,13 +8,15 @@
 	import SourceViewer from '$lib/components/SourceViewer.svelte';
 	import PaperChat from '$lib/components/PaperChat.svelte';
 	import PaperSummary from '$lib/components/PaperSummary.svelte';
+	import PaperNotesView from '$lib/components/PaperNotesView.svelte';
+	import { paperNoteOwner } from '$lib/tauri/notes';
 	import { revealInFinder, openExternal, airdropDriveLink } from '$lib/tauri/shell';
 	import { toAlphaxivUrl } from '$lib/arxiv';
 	import { readNotes, writeNotes, writePaperPdf } from '$lib/tauri/fs';
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import { extractPdfMetadata } from '$lib/tauri/extract';
 	import { ask, open as openDialog } from '@tauri-apps/plugin-dialog';
-	import { ExternalLink, FolderOpen, Copy, Star, FileText, Globe, Sparkles, MessageSquare, PanelRight, Inbox, Check, ArrowRightLeft, Github, Trash2, RotateCw, Share, FileUp, Loader2 } from 'lucide-svelte';
+	import { ExternalLink, FolderOpen, Copy, Star, FileText, Globe, Sparkles, MessageSquare, NotebookPen, PanelRight, Inbox, Check, ArrowRightLeft, Github, Trash2, RotateCw, Share, FileUp, Loader2 } from 'lucide-svelte';
 	import DuePicker from '$lib/components/DuePicker.svelte';
 	import { cn } from '$lib/utils/cn';
 	import type { Paper, ReadingStatus } from '$lib/types';
@@ -37,6 +39,8 @@
 					: 'Arxiv'
 	);
 
+	// 'notes' is the quick-notes scratchpad (notes.md); the paper's longer
+	// notes have their own main view.
 	type SidePanel = 'info' | 'notes';
 
 	const mainView = $derived(ui.getPaperView(id));
@@ -49,8 +53,8 @@
 	let sidebarOpen = $state(
 		typeof window === 'undefined' ? true : window.innerWidth >= 900
 	);
-	let notes = $state('');
-	let notesLoaded = $state(false);
+	let quickNotes = $state('');
+	let quickNotesFor = $state<string | null>(null);
 	let reloadToken = $state(0);
 	let movingThread = $state(false);
 	let deleting = $state(false);
@@ -97,30 +101,30 @@
 		if (id) untrack(() => ui.openPaper(id));
 	});
 
-	async function loadNotes() {
-		if (!paper) return;
-		notesLoaded = false;
-		notes = await readNotes(paper.threadId ?? 'inbox', paper.arxivId);
-		notesLoaded = true;
-	}
-
+	// Quick notes, re-read when the paper (or its folder, after a move) changes.
 	$effect(() => {
-		if (paper && !notesLoaded) {
-			void loadNotes();
-		}
+		const key = noteFolderKey;
+		const p = untrack(() => paper);
+		if (!p || key === quickNotesFor) return;
+		quickNotesFor = key;
+		quickNotes = '';
+		void readNotes(p.threadId ?? 'inbox', p.arxivId).then((text) => {
+			if (quickNotesFor === key) quickNotes = text;
+		});
 	});
 
-	// When the paper moves between threads, its notes file relocates with it.
-	// Force a reload so the textarea reflects the new path.
-	$effect(() => {
-		void paper?.threadId;
-		notesLoaded = false;
-	});
-
-	async function saveNotes() {
-		if (!paper) return;
-		await writeNotes(paper.threadId ?? 'inbox', paper.arxivId, notes);
+	async function saveQuickNotes() {
+		if (!paper || quickNotesFor !== noteFolderKey) return;
+		await writeNotes(paper.threadId ?? 'inbox', paper.arxivId, quickNotes);
 	}
+
+	// Rebuilt only when the paper's folder changes (a move), not on every
+	// edit to the paper, so the notes list doesn't re-read on a rating click.
+	const noteFolderKey = $derived(paper ? `${paper.id}|${paper.threadId ?? ''}|${paper.arxivId}` : '');
+	const noteOwner = $derived.by(() => {
+		void noteFolderKey;
+		return untrack(() => (paper ? paperNoteOwner(paper) : null));
+	});
 
 	async function copyPaperPath() {
 		if (!paper?.pdfPath) return;
@@ -389,6 +393,7 @@
 			icon: isWebpage ? Globe : FileText
 		},
 		{ id: 'summary', label: 'Summary', icon: Sparkles },
+		{ id: 'notes', label: 'Notes', icon: NotebookPen },
 		{ id: 'chat', label: 'Chat', icon: MessageSquare }
 	]);
 </script>
@@ -517,6 +522,15 @@
 				<div class="absolute inset-0 bg-background" class:hidden={mainView !== 'chat'}>
 					<PaperChat {paper} />
 				</div>
+				<!-- Mounted only while shown: the note editor's ⌘E/⌘S shortcuts are
+				     window-wide, and unmounting flushes any pending save. -->
+				{#if mainView === 'notes' && noteOwner?.kind === 'paper'}
+					<div class="absolute inset-0 bg-background">
+						{#key noteFolderKey}
+							<PaperNotesView owner={noteOwner} />
+						{/key}
+					</div>
+				{/if}
 			</div>
 
 			{#if !ui.pdfFullscreen && sidebarOpen}
@@ -531,7 +545,7 @@
 									: 'border-transparent text-muted-foreground hover:text-foreground'}"
 								onclick={() => (panel = p as SidePanel)}
 							>
-								{p}
+								{p === 'notes' ? 'quick notes' : p}
 							</button>
 						{/each}
 					</div>
@@ -817,9 +831,9 @@
 						{:else if panel === 'notes'}
 							<div class="flex h-full flex-col p-3">
 								<Textarea
-									bind:value={notes}
-									onblur={saveNotes}
-									placeholder="Your notes on this paper…"
+									bind:value={quickNotes}
+									onblur={saveQuickNotes}
+									placeholder="Quick notes on this paper…"
 									class="h-full min-h-0 flex-1 resize-none font-mono text-xs"
 								/>
 							</div>

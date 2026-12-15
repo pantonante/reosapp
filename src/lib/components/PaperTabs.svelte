@@ -2,7 +2,14 @@
 	import 'katex/dist/katex.min.css';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { noteTabPath, papers, threads, ui, type TabRef } from '$lib/stores.svelte';
+	import {
+		noteTabPath,
+		paperIdOfNoteOwnerKey,
+		papers,
+		threads,
+		ui,
+		type TabRef
+	} from '$lib/stores.svelte';
 	import { cn } from '$lib/utils/cn';
 	import { renderTitleHtml } from '$lib/utils/render-title';
 	import { X, Layers, MessageSquare, NotebookPen } from 'lucide-svelte';
@@ -32,8 +39,10 @@
 				const t = threads.get(ref.id);
 				if (t) out.push({ kind: 'thread-chat', id: ref.id, title: t.title, temporary });
 			} else if (ref.kind === 'note') {
-				// Hidden once its thread is gone (e.g. deleted elsewhere).
-				if (threads.get(ref.id.split('/')[0]))
+				// Hidden once its thread/paper is gone (e.g. deleted elsewhere).
+				const owner = ref.id.split('/')[0];
+				const paperId = paperIdOfNoteOwnerKey(owner);
+				if (paperId ? papers.get(paperId) : threads.get(owner))
 					out.push({ kind: 'note', id: ref.id, title: ref.title || 'Note', temporary });
 			}
 		}
@@ -72,13 +81,15 @@
 	function close(tab: Tab, e: MouseEvent) {
 		e.stopPropagation();
 		const wasActive = isActive(tab);
-		// Closing a paper/thread also drops its attached chat tab.
+		// Closing a paper/thread also drops its attached chat and note tabs.
 		const removed = (t: Tab) =>
-			t.id === tab.id &&
-			(t.kind === tab.kind ||
-				(tab.kind === 'paper' && t.kind === 'paper-chat') ||
-				(tab.kind === 'thread' && t.kind === 'thread-chat') ||
-				(tab.kind === 'thread' && t.kind === 'note' && t.id.startsWith(`${tab.id}/`)));
+			(t.id === tab.id &&
+				(t.kind === tab.kind ||
+					(tab.kind === 'paper' && t.kind === 'paper-chat') ||
+					(tab.kind === 'thread' && t.kind === 'thread-chat'))) ||
+			(t.kind === 'note' &&
+				((tab.kind === 'thread' && t.id.startsWith(`${tab.id}/`)) ||
+					(tab.kind === 'paper' && t.id.startsWith(`paper:${tab.id}/`))));
 		// Fall back to the tab on the left, else the one on the right, else the inbox.
 		const idx = indexOfTab(tab);
 		const next =

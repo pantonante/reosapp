@@ -130,7 +130,7 @@
 			`The user is asking about a paper they have open in Re:OS: "${p.title}"${byline ? ` (${byline})` : ''}.`,
 			`Its full text, extracted from the PDF, is below between <paper> tags. Answer from it directly. Do not open the PDF to answer questions the text covers.`,
 			`Open the PDF (${p.pdfPath}) with the Read tool, using the pages parameter, only when you need a figure, a table or an equation that the extraction garbled${truncated ? ', or text after the point where the extraction below was cut' : ''}.`,
-			`Your working directory is the paper's thread folder. This paper's folder is papers/${p.arxivId}/ (summary.md, notes, figures).`,
+			`Your working directory is the paper's thread folder. This paper's folder is papers/${p.arxivId}/ (summary.md, figures/, notes.md: the user's quick notes, and notes/<id>.md: longer notes on the paper, markdown with YAML frontmatter title/createdAt/updatedAt; when the user asks for a note, write a new one in notes/, with paper links as [text](paper:<arxivId>)).`,
 			`<paper>\n${text}${truncated ? '\n[… truncated …]' : ''}\n</paper>`
 		].join('\n');
 	}

@@ -26,7 +26,8 @@
 	import PaperCard from '$lib/components/PaperCard.svelte';
 	import QueueButton from '$lib/components/QueueButton.svelte';
 	import { renderTitleHtml } from '$lib/utils/render-title';
-	import ThreadNotes from '$lib/components/ThreadNotes.svelte';
+	import NoteList from '$lib/components/NoteList.svelte';
+	import { threadNoteOwner } from '$lib/tauri/notes';
 	import ThreadChatList from '$lib/components/ThreadChatList.svelte';
 	import { cn } from '$lib/utils/cn';
 	import { ask } from '@tauri-apps/plugin-dialog';
@@ -441,7 +442,7 @@
 		</section>
 
 		{#if tab === 'notes'}
-			<ThreadNotes threadSlug={thread.id} />
+			<NoteList owner={threadNoteOwner(thread.id)} />
 		{:else if tab === 'chats'}
 			<ThreadChatList threadSlug={thread.id} />
 		{:else if tab === 'library'}

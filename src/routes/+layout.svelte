@@ -15,30 +15,47 @@
 	import FirstRunWizard from '$lib/components/FirstRunWizard.svelte';
 	import ThreadView from '$lib/components/ThreadView.svelte';
 	import { cn } from '$lib/utils/cn';
-	import { pruneMissingPapers, syncExternalChanges } from '$lib/tauri/external-sync';
+	import {
+		LIBRARY_TOUCHED_EVENT,
+		pruneMissingPapers,
+		syncExternalChanges
+	} from '$lib/tauri/external-sync';
+	import { startSnapshots } from '$lib/tauri/snapshot';
 	import { notesSync } from '$lib/stores/notes.svelte';
 	import { handleTextZoomKey } from '$lib/text-zoom.svelte';
 
 	let { children } = $props();
 	let booting = $state(true);
 
-	// Threads/papers added from outside the app (the MCP server) land on disk
-	// only; pull them into the cache on focus and on a short poll.
+	// Changes made outside the app (the MCP server, the iPhone/iPad apps) land
+	// on disk only; pull them into the cache on focus and on a short poll.
 	const EXTERNAL_SYNC_INTERVAL_MS = 5000;
 	let syncing = false;
 
 	// Pruning lists every thread folder, so it runs on boot/focus (throttled)
-	// rather than on the 5s poll.
+	// rather than on the 5s poll — and whenever an outside writer bumped the
+	// change stamp, since that is how deletions on other devices arrive.
 	const PRUNE_MIN_INTERVAL_MS = 30_000;
 	let lastPruneAt = 0;
 
-	async function pullExternalChanges(opts: { prune?: boolean } = {}) {
-		if (syncing || !papers.loaded) return;
+	// `full` also compares every meta.json with the cache even when the change
+	// stamp didn't move (throttled like pruning), to catch writers that can't
+	// bump it. `now` skips the throttle (after a Claude run).
+	let pendingNow = false;
+	async function pullExternalChanges(opts: { full?: boolean; now?: boolean } = {}) {
+		if (!papers.loaded) return;
+		if (syncing) {
+			// Don't drop a post-Claude-run check behind a routine poll.
+			if (opts.now) pendingNow = true;
+			return;
+		}
 		syncing = true;
 		try {
-			const { stale, changed } = await syncExternalChanges();
+			const due = opts.now || Date.now() - lastPruneAt >= PRUNE_MIN_INTERVAL_MS;
+			const full = !!opts.full && due;
+			const { stale, changed } = await syncExternalChanges({ force: full });
 			let pruned = 0;
-			if (opts.prune && Date.now() - lastPruneAt >= PRUNE_MIN_INTERVAL_MS) {
+			if (stale || full) {
 				lastPruneAt = Date.now();
 				pruned = await pruneMissingPapers();
 			}
@@ -50,30 +67,41 @@
 			console.error('[reos] external sync failed', e);
 		} finally {
 			syncing = false;
+			if (pendingNow) {
+				pendingNow = false;
+				void pullExternalChanges({ full: true, now: true });
+			}
 		}
 	}
 
 	onMount(() => {
 		const onVisible = () => {
-			if (document.visibilityState === 'visible') void pullExternalChanges({ prune: true });
+			if (document.visibilityState === 'visible') void pullExternalChanges({ full: true });
 		};
-		const onFocus = () => void pullExternalChanges({ prune: true });
+		const onFocus = () => void pullExternalChanges({ full: true });
+		const onTouched = () => {
+			notesSync.revision++;
+			void pullExternalChanges({ full: true, now: true });
+		};
 		window.addEventListener('focus', onFocus);
+		window.addEventListener(LIBRARY_TOUCHED_EVENT, onTouched);
 		document.addEventListener('visibilitychange', onVisible);
 		const timer = setInterval(() => void pullExternalChanges(), EXTERNAL_SYNC_INTERVAL_MS);
 
 		(async () => {
 			theme.apply();
 			await config.load();
+			startSnapshots();
 			if (config.value.papersDir) {
 				await Promise.all([papers.load(), threads.load(), summaryMeta.load()]);
-				await pullExternalChanges({ prune: true });
+				await pullExternalChanges({ full: true });
 			}
 			booting = false;
 		})();
 
 		return () => {
 			window.removeEventListener('focus', onFocus);
+			window.removeEventListener(LIBRARY_TOUCHED_EVENT, onTouched);
 			document.removeEventListener('visibilitychange', onVisible);
 			clearInterval(timer);
 		};
@@ -115,11 +143,14 @@
 		const paperChatMatch = path.match(/^\/paper\/([^/]+)\/chat$/);
 		const threadChatMatch = path.match(/^\/threads\/([^/]+)\/chat$/);
 		const noteMatch = path.match(/^\/threads\/([^/]+)\/notes\/([^/]+)$/);
+		const paperNoteMatch = path.match(/^\/paper\/([^/]+)\/notes\/([^/]+)$/);
 		const paperMatch = path.match(/^\/paper\/([^/]+)$/);
 		const threadMatch = path.match(/^\/threads\/([^/]+)$/);
 		if (paperChatMatch) ui.activeTab = { kind: 'paper-chat', id: paperChatMatch[1] };
 		else if (threadChatMatch) ui.activeTab = { kind: 'thread-chat', id: threadChatMatch[1] };
 		else if (noteMatch) ui.activeTab = { kind: 'note', id: `${noteMatch[1]}/${noteMatch[2]}` };
+		else if (paperNoteMatch)
+			ui.activeTab = { kind: 'note', id: `paper:${paperNoteMatch[1]}/${paperNoteMatch[2]}` };
 		else if (paperMatch) ui.activeTab = { kind: 'paper', id: paperMatch[1] };
 		else if (threadMatch) ui.activeTab = { kind: 'thread', id: threadMatch[1] };
 		else ui.activeTab = null;

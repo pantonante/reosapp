@@ -1,30 +1,36 @@
 import Database from '@tauri-apps/plugin-sql';
 import type { Paper, SummaryMeta, Thread, ThreadPaper } from '$lib/types';
-import { loadConfig } from './config';
+import { storage } from '$lib/storage';
 
 let _db: Database | null = null;
 
-// pdfPath is stored relative to the papers folder (e.g.
-// `threads/<slug>/papers/<arxivId>/paper.pdf`) so the library keeps working
-// when the folder moves or is picked again in Settings. Paper objects outside
-// this module always carry the absolute path.
-async function papersRoot(): Promise<string | null> {
-	const { papersDir } = await loadConfig();
-	return papersDir ? papersDir.replace(/\/+$/, '') : null;
+// Library data changed (papers, threads, summary meta). Used to refresh the
+// snapshot other devices read; see ./snapshot.ts.
+let changeListener: (() => void) | null = null;
+export function onDbChange(fn: (() => void) | null): void {
+	changeListener = fn;
+}
+function changed(): void {
+	changeListener?.();
 }
 
-function toStoredPdfPath(path: string, root: string | null): string {
-	if (!path.startsWith('/')) return path;
-	if (root && path.startsWith(root + '/')) return path.slice(root.length + 1);
+// pdfPath is stored as a library path (e.g.
+// `threads/<slug>/papers/<arxivId>/paper.pdf`) so the cache keeps working
+// when the folder moves, and so it can be read on other devices. Paper
+// objects outside this module carry the resolved path (absolute on the Mac).
+async function toStoredPdfPath(path: string): Promise<string> {
+	if (!path) return path;
+	const rel = await storage.relative(path).catch(() => path);
+	if (!rel.startsWith('/')) return rel;
 	// Absolute path under some other (old) papers folder: keep the part from
 	// `threads/` on, which is the same in every copy of the library.
-	const i = path.lastIndexOf('/threads/');
-	return i >= 0 ? path.slice(i + 1) : path;
+	const i = rel.lastIndexOf('/threads/');
+	return i >= 0 ? rel.slice(i + 1) : rel;
 }
 
-function resolvePdfPath(stored: string, root: string | null): string {
-	if (!stored || stored.startsWith('/') || !root) return stored;
-	return `${root}/${stored}`;
+async function resolvePdfPath(stored: string): Promise<string> {
+	if (!stored || stored.startsWith('/')) return stored;
+	return storage.resolve(stored).catch(() => stored);
 }
 let _ready: Promise<Database> | null = null;
 
@@ -130,12 +136,11 @@ export async function getDb(): Promise<Database> {
 		}
 		// Older builds stored absolute pdfPaths: rewrite them as relative.
 		try {
-			const root = await papersRoot();
 			const rows = await db.select<{ id: string; pdfPath: string }[]>(
 				`SELECT id, pdfPath FROM papers WHERE pdfPath LIKE '/%'`
 			);
 			for (const r of rows) {
-				const rel = toStoredPdfPath(r.pdfPath, root);
+				const rel = await toStoredPdfPath(r.pdfPath);
 				if (rel !== r.pdfPath) {
 					await db.execute('UPDATE papers SET pdfPath = ? WHERE id = ?', [rel, r.id]);
 				}
@@ -153,7 +158,7 @@ export async function getDb(): Promise<Database> {
 	return _ready;
 }
 
-function rowToPaper(row: Record<string, unknown>, root: string | null): Paper {
+async function rowToPaper(row: Record<string, unknown>): Promise<Paper> {
 	return {
 		id: row.id as string,
 		arxivId: row.arxivId as string,
@@ -165,7 +170,7 @@ function rowToPaper(row: Record<string, unknown>, root: string | null): Paper {
 		tags: JSON.parse((row.tags as string) || '[]'),
 		readingStatus: (row.readingStatus as Paper['readingStatus']) ?? 'unread',
 		rating: row.rating == null ? null : Number(row.rating),
-		pdfPath: resolvePdfPath((row.pdfPath as string) ?? '', root),
+		pdfPath: await resolvePdfPath((row.pdfPath as string) ?? ''),
 		arxivUrl: (row.arxivUrl as string) ?? '',
 		addedAt: (row.addedAt as string) ?? new Date().toISOString(),
 		links: JSON.parse((row.links as string) || '[]'),
@@ -207,8 +212,7 @@ export const db = {
 		const rows = await conn.select<Record<string, unknown>[]>(
 			'SELECT * FROM papers ORDER BY addedAt DESC'
 		);
-		const root = await papersRoot();
-		return rows.map((r) => rowToPaper(r, root));
+		return Promise.all(rows.map(rowToPaper));
 	},
 
 	async getPaper(id: string): Promise<Paper | null> {
@@ -217,12 +221,12 @@ export const db = {
 			'SELECT * FROM papers WHERE id = ? OR arxivId = ?',
 			[id, id]
 		);
-		return rows[0] ? rowToPaper(rows[0], await papersRoot()) : null;
+		return rows[0] ? rowToPaper(rows[0]) : null;
 	},
 
 	async addPaper(p: Paper): Promise<void> {
 		const conn = await getDb();
-		const pdfPath = toStoredPdfPath(p.pdfPath ?? '', await papersRoot());
+		const pdfPath = await toStoredPdfPath(p.pdfPath ?? '');
 		await conn.execute(
 			`INSERT INTO papers(id, arxivId, title, authors, abstract, publishedDate, categories, tags, readingStatus, rating, pdfPath, arxivUrl, addedAt, links, sourceUrl, threadId, orderInThread, contextNote, queuedAt, dueDate)
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -267,6 +271,7 @@ export const db = {
 				p.queuedAt ? p.dueDate || null : null
 			]
 		);
+		changed();
 	},
 
 	async updatePaper(id: string, patch: Partial<Paper>): Promise<void> {
@@ -278,6 +283,7 @@ export const db = {
 	async removePaper(id: string): Promise<void> {
 		const conn = await getDb();
 		await conn.execute('DELETE FROM papers WHERE id = ?', [id]);
+		changed();
 	},
 
 	async getAllThreads(): Promise<Thread[]> {
@@ -345,6 +351,7 @@ export const db = {
 				[t.id, p.paperId, p.contextNote, p.order, p.paperId]
 			);
 		}
+		changed();
 	},
 
 	async updateThread(id: string, patch: Partial<Thread>): Promise<void> {
@@ -356,6 +363,7 @@ export const db = {
 	async removeThread(id: string): Promise<void> {
 		const conn = await getDb();
 		await conn.execute('DELETE FROM threads WHERE id = ?', [id]);
+		changed();
 	},
 
 	async wipeAll(): Promise<void> {
@@ -364,6 +372,7 @@ export const db = {
 		await conn.execute('DELETE FROM thread_papers');
 		await conn.execute('DELETE FROM papers');
 		await conn.execute('DELETE FROM threads');
+		changed();
 	},
 
 	async getAllSummaryMeta(): Promise<SummaryMeta[]> {
@@ -399,11 +408,13 @@ export const db = {
 				meta.updatedAt
 			]
 		);
+		changed();
 	},
 
 	async removeSummaryMeta(paperId: string): Promise<void> {
 		const conn = await getDb();
 		await conn.execute('DELETE FROM summary_meta WHERE paperId = ?', [paperId]);
+		changed();
 	},
 
 	async setMeta(key: string, value: string): Promise<void> {

@@ -36,7 +36,7 @@
 
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
-	import { readFile } from '@tauri-apps/plugin-fs';
+	import { storage } from '$lib/storage';
 	import { Button } from '$lib/components/ui';
 	import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, Minimize2, Highlighter, Contrast } from 'lucide-svelte';
 	import { ui } from '$lib/stores.svelte';
@@ -497,7 +497,8 @@
 				TextLayerBuilderCtor = pdfjsViewer.TextLayerBuilder;
 			}
 
-			const bytes = await readFile(path);
+			const bytes = await storage.readBytes(path);
+			if (!bytes) throw new Error(`PDF not found: ${path}`);
 			pdfDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
 			totalPages = pdfDoc.numPages;
 			currentPage = 1;

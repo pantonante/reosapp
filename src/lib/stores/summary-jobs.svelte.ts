@@ -11,6 +11,7 @@ import {
 } from '$lib/tauri/fs';
 import type { ChatEvent, ChatStreamArgs } from '$lib/tauri/chat';
 import { parseStreamEvent, type StreamBlock } from '$lib/tauri/stream';
+import { libraryTouched } from '$lib/tauri/external-sync';
 import { parseSummaryFrontmatter, isMetaEmpty } from '$lib/summary-meta';
 import { summaryMeta } from '$lib/stores.svelte';
 import { buildVocabulary, formatVocabularyMarkdown } from '$lib/vocabulary';
@@ -64,6 +65,8 @@ function handleEvent(job: SummaryJob, event: ChatEvent) {
 		const trimmed = event.line.trim();
 		if (trimmed) job.stderr = [...job.stderr, trimmed];
 	} else if (event.type === 'done') {
+		// Claude may have edited library files besides summary.md.
+		libraryTouched();
 		job.exitCode = event.code;
 		job.finishedAt = Date.now();
 		if (event.code === 0) {

@@ -1,41 +1,80 @@
-// Pulls threads/papers written to disk by something other than the app (the
-// MCP server's create_thread/add_paper) into the SQLite cache. Writers bump
-// `_reos/external-changes.json`; we only rescan when its stamp is newer than
-// the last one we synced, so polling it is a single small file read.
+// Pulls changes written to the library by something other than this app into
+// the SQLite cache. Cooperating writers (the MCP server, the iPhone/iPad
+// apps) bump `_reos/external-changes.json`, so the 5 s poll only rescans when
+// that stamp is newer than the last one we synced — a single small file read.
+// Writers that can't bump it (Claude editing files during a chat or summary,
+// Finder, another Mac running Re:OS on the same Drive folder) are caught by a
+// forced full pass: on boot, on window focus, and after each Claude run.
 //
-// Additive by design: new threads, new papers, papers whose folder moved to
-// another thread, and PDFs attached to papers that had none. Paper folders
-// removed on disk are dropped by `pruneMissingPapers` (run on boot/focus, not
-// on the stamp poll, since Finder deletions don't bump the stamp). Removed
+// On a fresh stamp we pick up: new threads and papers, papers whose folder
+// moved to another thread, PDFs attached to papers that had none, and edits
+// to the meta.json of existing papers and threads (status, rating, Queue,
+// title, …). When both sides edited the same paper, the file on disk wins.
+// Paper folders removed on disk are dropped by `pruneMissingPapers`. Removed
 // thread folders are left to a full "Rebuild cache". Thread notes aren't
 // cached at all — a fresh stamp just tells open note views to re-read the disk.
 
-import { exists, readDir, readTextFile } from '@tauri-apps/plugin-fs';
-import { join } from '@tauri-apps/api/path';
 import type { Paper, Thread } from '$lib/types';
+import { layout, storage } from '$lib/storage';
 import { db } from './db';
 import {
 	INBOX_SLUG,
+	existingPaperPdfPath,
 	listPaperArxivIds,
 	listThreadSlugs,
-	paperPdfPath,
+	mergeDiskMeta,
 	readPaperMeta,
 	readThreadMeta,
-	reosMetaDir,
-	threadDir
+	toStoredPaper,
+	type StoredPaper
 } from './fs';
 
 const SYNCED_KEY = 'externalSyncedAt';
 
 async function readChangeStamp(): Promise<string | null> {
-	const path = await join(await reosMetaDir(), 'external-changes.json');
-	if (!(await exists(path))) return null;
 	try {
-		const parsed = JSON.parse(await readTextFile(path)) as { updatedAt?: unknown };
+		const raw = await storage.readText(layout.changeStamp);
+		if (raw === null) return null;
+		const parsed = JSON.parse(raw) as { updatedAt?: unknown };
 		return typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null;
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Treat missing, null, '' and [] alike so absent optional fields don't count
+ * as edits (the cache fills in defaults the file may leave out).
+ */
+function norm(value: unknown): string {
+	if (value === undefined || value === null || value === '') return 'null';
+	if (Array.isArray(value) && value.length === 0) return 'null';
+	return JSON.stringify(value);
+}
+
+/**
+ * True when meta.json holds different values than the cache for any field a
+ * person can edit. `orderInThread` only counts when the file sets it, since
+ * the cache fills it in from folder order otherwise.
+ */
+function paperMetaDiffers(disk: StoredPaper, cached: Paper): boolean {
+	const a = toStoredPaper({ ...disk, readingStatus: disk.readingStatus ?? 'unread' });
+	const b = toStoredPaper(cached);
+	for (const key of Object.keys(a) as (keyof StoredPaper)[]) {
+		if (key === 'id' || key === 'arxivId' || key === 'addedAt') continue;
+		if (key === 'orderInThread' && disk.orderInThread === undefined) continue;
+		if (norm(a[key]) !== norm(b[key])) return true;
+	}
+	return false;
+}
+
+function threadMetaDiffers(disk: Omit<Thread, 'papers'>, cached: Thread): boolean {
+	return (
+		disk.title !== cached.title ||
+		(disk.question ?? '') !== (cached.question ?? '') ||
+		disk.status !== cached.status ||
+		(disk.parentId ?? null) !== (cached.parentId ?? null)
+	);
 }
 
 export interface ExternalSyncResult {
@@ -45,33 +84,57 @@ export interface ExternalSyncResult {
 	changed: boolean;
 }
 
-export async function syncExternalChanges(): Promise<ExternalSyncResult> {
+/**
+ * Bring the cache in line with the library on disk. Without `force` this
+ * only runs when the change stamp moved; with it, it always compares every
+ * thread and paper meta.json against the cache.
+ */
+export async function syncExternalChanges(
+	opts: { force?: boolean } = {}
+): Promise<ExternalSyncResult> {
 	const stamp = await readChangeStamp();
-	if (!stamp) return { stale: false, changed: false };
 	const synced = await db.getMeta(SYNCED_KEY);
-	if (synced && synced >= stamp) return { stale: false, changed: false };
+	const stale = !!stamp && (!synced || synced < stamp);
+	if (!stale && !opts.force) return { stale: false, changed: false };
 
 	const threads = new Map((await db.getAllThreads()).map((t) => [t.id, t]));
 	const papersByArxiv = new Map((await db.getAllPapers()).map((p) => [p.arxivId, p]));
 	// Membership edits are batched per thread and written once at the end.
 	const dirty = new Set<string>();
 	let changed = false;
+	let corrected = 0;
 
-	const newThreads: Thread[] = [];
 	const slugs = await listThreadSlugs();
+	const newThreads: Thread[] = [];
 	for (const slug of slugs) {
-		if (threads.has(slug)) continue;
 		const meta = await readThreadMeta(slug);
 		if (!meta) continue;
-		newThreads.push({ ...meta, papers: [] });
+		const existing = threads.get(slug);
+		if (!existing) {
+			newThreads.push({ ...meta, papers: [] });
+		} else if (threadMetaDiffers(meta, existing)) {
+			existing.title = meta.title;
+			existing.question = meta.question ?? '';
+			existing.status = meta.status;
+			existing.updatedAt = meta.updatedAt ?? existing.updatedAt;
+			// A parent the cache doesn't know yet is linked once it's added below.
+			existing.parentId = meta.parentId ?? null;
+			dirty.add(slug);
+			changed = true;
+		}
 	}
 	// Parents before children so a parentId never points at a missing row.
 	while (newThreads.length) {
 		const idx = newThreads.findIndex((t) => !t.parentId || threads.has(t.parentId));
 		const [t] = newThreads.splice(idx === -1 ? 0 : idx, 1);
+		if (t.parentId && !threads.has(t.parentId)) t.parentId = null;
 		await db.addThread(t);
 		threads.set(t.id, t);
 		changed = true;
+	}
+	for (const id of dirty) {
+		const t = threads.get(id);
+		if (t && t.parentId && !threads.has(t.parentId)) t.parentId = null;
 	}
 
 	for (const slug of slugs) {
@@ -79,18 +142,35 @@ export async function syncExternalChanges(): Promise<ExternalSyncResult> {
 		if (!thread) continue;
 		for (const arxivId of await listPaperArxivIds(slug)) {
 			const existing = papersByArxiv.get(arxivId);
-			const candidatePdf = await paperPdfPath(slug, arxivId);
+			const meta = await readPaperMeta(slug, arxivId);
+			if (!meta) continue;
+
 			if (existing && (existing.threadId ?? INBOX_SLUG) === slug) {
-				// Unchanged unless a PDF was attached to a webpage-style paper.
-				if (existing.pdfPath || !(await exists(candidatePdf))) continue;
-				await db.updatePaper(existing.id, { pdfPath: candidatePdf });
+				// Same folder as before: pick up meta.json edits and a newly
+				// attached PDF.
+				const metaChanged = paperMetaDiffers(meta, existing);
+				const pdfPath = existing.pdfPath || (await existingPaperPdfPath(slug, arxivId));
+				if (!metaChanged && pdfPath === existing.pdfPath) continue;
+				const paper: Paper = { ...mergeDiskMeta(existing, meta), pdfPath };
+				if (metaChanged) corrected++;
+				await db.addPaper(paper);
+				papersByArxiv.set(arxivId, paper);
+				if (slug !== INBOX_SLUG) {
+					const tp = thread.papers.find((x) => x.paperId === paper.id);
+					const note = paper.contextNote ?? '';
+					const order = paper.orderInThread ?? tp?.order ?? thread.papers.length;
+					if (tp && (tp.contextNote !== note || tp.order !== order)) {
+						thread.papers = thread.papers.map((x) =>
+							x.paperId === paper.id ? { ...x, contextNote: note, order } : x
+						);
+						dirty.add(slug);
+					}
+				}
 				changed = true;
 				continue;
 			}
-			const meta = await readPaperMeta(slug, arxivId);
-			if (!meta) continue;
-			const pdfPath = (await exists(candidatePdf)) ? candidatePdf : '';
 
+			const pdfPath = await existingPaperPdfPath(slug, arxivId);
 			if (existing) {
 				// Folder moved between threads: drop the old membership.
 				const from = threads.get(existing.threadId ?? INBOX_SLUG);
@@ -127,13 +207,22 @@ export async function syncExternalChanges(): Promise<ExternalSyncResult> {
 		const t = threads.get(id);
 		if (t) await db.addThread(t);
 	}
-	await db.setMeta(SYNCED_KEY, stamp);
-	return { stale: true, changed };
+	if (stamp && stale) await db.setMeta(SYNCED_KEY, stamp);
+	if (corrected > 0) console.info(`[reos] sync: took ${corrected} edited meta.json file(s) from disk`);
+	return { stale, changed };
+}
+
+/** Event fired when something may have edited library files behind the cache. */
+export const LIBRARY_TOUCHED_EVENT = 'reos:library-touched';
+
+/** Ask for a full sync soon, e.g. after a Claude run that could edit files. */
+export function libraryTouched(): void {
+	window.dispatchEvent(new Event(LIBRARY_TOUCHED_EVENT));
 }
 
 /**
  * Drop cached papers whose folder no longer exists on disk (e.g. deleted in
- * Finder). Returns how many were removed.
+ * Finder or on another device). Returns how many were removed.
  *
  * Conservative on purpose — the papers folder lives on a cloud mount that can
  * be offline: a paper is only pruned when its thread folder is confirmed to
@@ -162,13 +251,8 @@ export async function pruneMissingPapers(): Promise<number> {
 			present = new Set();
 		} else {
 			try {
-				const papersFolder = await join(await threadDir(slug), 'papers');
-				if (!(await exists(papersFolder))) {
-					present = new Set();
-				} else {
-					const entries = await readDir(papersFolder);
-					present = new Set(entries.filter((e) => e.isDirectory).map((e) => e.name));
-				}
+				const entries = await storage.list(layout.threadPapers(slug));
+				present = new Set(entries.filter((e) => e.isDirectory).map((e) => e.name));
 			} catch (e) {
 				console.warn(`[reos] prune: could not list ${slug}, skipping`, e);
 				continue;

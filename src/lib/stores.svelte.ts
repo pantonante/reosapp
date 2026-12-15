@@ -1,6 +1,8 @@
-import type { Paper, Thread, ReosConfig, SummaryMeta } from './types';
+import type { NoteOwner, Paper, Thread, ReosConfig, SummaryMeta } from './types';
 import { db } from './tauri/db';
 import {
+	patchPaperMeta,
+	patchThreadMeta,
 	writePaperMeta,
 	writeThreadMeta,
 	removePaperFolder,
@@ -9,6 +11,7 @@ import {
 	INBOX_SLUG
 } from './tauri/fs';
 import { loadConfig, saveConfig as persistConfig } from './tauri/config';
+import { storageConfigChanged } from './storage';
 
 // --- Papers store ---
 
@@ -47,15 +50,18 @@ function createPapersStore() {
 		async update(id: string, patch: Partial<Paper>) {
 			const current = items.find((i) => i.id === id);
 			if (!current) return;
-			const next = { ...current, ...patch };
+			const changes: Partial<Paper> = { ...patch };
 			// Finishing a paper takes it off the reading Queue.
-			if (patch.readingStatus === 'read' && next.queuedAt && !('queuedAt' in patch)) {
-				next.queuedAt = undefined;
-				next.dueDate = undefined;
+			if (patch.readingStatus === 'read' && current.queuedAt && !('queuedAt' in patch)) {
+				changes.queuedAt = undefined;
+				changes.dueDate = undefined;
 			}
+			let next: Paper = { ...current, ...changes };
 			items = items.map((i) => (i.id === id ? next : i));
-			const slug = next.threadId ?? INBOX_SLUG;
-			await writePaperMeta(slug, next);
+			// Write only what changed, so edits made to meta.json elsewhere (Claude,
+			// the MCP server, another device) survive; take those edits back in.
+			next = await patchPaperMeta(next.threadId ?? INBOX_SLUG, next, changes);
+			items = items.map((i) => (i.id === id ? next : i));
 			await db.updatePaper(id, next);
 		},
 		async remove(id: string) {
@@ -214,9 +220,11 @@ function createThreadsStore() {
 					}
 				}
 			}
-			const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
+			let next = { ...current, ...patch, updatedAt: new Date().toISOString() };
 			items = items.map((i) => (i.id === id ? next : i));
-			await writeThreadMeta(id, next);
+			// Patch, don't overwrite: see papers.update.
+			next = await patchThreadMeta(id, next, patch);
+			items = items.map((i) => (i.id === id ? next : i));
 			await db.updateThread(id, next);
 		},
 		async remove(id: string) {
@@ -335,6 +343,7 @@ function createConfigStore() {
 		async update(patch: Partial<ReosConfig>) {
 			value = { ...value, ...patch };
 			await persistConfig(value);
+			if ('papersDir' in patch) storageConfigChanged();
 		}
 	};
 }
@@ -368,20 +377,42 @@ export type TabRef =
 	| { kind: 'thread'; id: string; temporary?: boolean }
 	| { kind: 'paper-chat'; id: string; temporary?: boolean }
 	| { kind: 'thread-chat'; id: string; temporary?: boolean }
-	// id is `<threadId>/<noteId>`; the title is cached on the ref because notes
-	// live on disk only (no store), so restored tabs can label themselves.
+	// id is `<owner key>/<noteId>` (see noteOwnerKey); the title is cached on
+	// the ref because notes live on disk only (no store), so restored tabs can
+	// label themselves.
 	| { kind: 'note'; id: string; title?: string; temporary?: boolean };
 
-export function noteTabId(threadId: string, noteId: string): string {
-	return `${threadId}/${noteId}`;
+const PAPER_NOTE_PREFIX = 'paper:';
+
+/**
+ * Stable tab key for a note's owner: the thread id, or `paper:<paperId>`. A
+ * paper's notes move with it between threads, so its key ignores the thread.
+ */
+export function noteOwnerKey(owner: NoteOwner): string {
+	return owner.kind === 'paper' ? `${PAPER_NOTE_PREFIX}${owner.paperId}` : owner.threadSlug;
+}
+
+/** Paper id of a `paper:<id>` owner key; null for thread keys. */
+export function paperIdOfNoteOwnerKey(key: string): string | null {
+	return key.startsWith(PAPER_NOTE_PREFIX) ? key.slice(PAPER_NOTE_PREFIX.length) : null;
+}
+
+/** Where the owner's notes are listed (and where to go after deleting one). */
+export function noteOwnerPath(key: string): string {
+	const paperId = paperIdOfNoteOwnerKey(key);
+	return paperId ? `/paper/${paperId}` : `/threads/${key}`;
+}
+
+export function noteTabId(ownerKey: string, noteId: string): string {
+	return `${ownerKey}/${noteId}`;
 }
 
 export function noteTabPath(id: string): string {
 	const slash = id.indexOf('/');
-	return `/threads/${id.slice(0, slash)}/notes/${id.slice(slash + 1)}`;
+	return `${noteOwnerPath(id.slice(0, slash))}/notes/${id.slice(slash + 1)}`;
 }
 
-export type MainView = 'pdf' | 'summary' | 'chat';
+export type MainView = 'pdf' | 'summary' | 'chat' | 'notes';
 
 export const ui = (() => {
 	let commandPaletteOpen = $state(false);
@@ -401,6 +432,8 @@ export const ui = (() => {
 	let activeThreadId = $state<string | null>(null);
 	// Per-paper sub-view memory (pdf/summary/chat). In-memory only — resets on reload.
 	let paperView = $state<Record<string, MainView>>({});
+	// Note shown in each paper's Notes view. In-memory only, like paperView.
+	let paperNote = $state<Record<string, string>>({});
 	// Tracks the tab matching the current route, set by the layout effect.
 	// Used to know which tab to replace on a plain (non-cmd) click.
 	let activeTab = $state<TabRef | null>(null);
@@ -590,6 +623,13 @@ export const ui = (() => {
 		setPaperView(id: string, v: MainView) {
 			paperView = { ...paperView, [id]: v };
 		},
+		getPaperNote(id: string): string | null {
+			return paperNote[id] ?? null;
+		},
+		setPaperNote(id: string, noteId: string | null) {
+			const { [id]: _drop, ...rest } = paperNote;
+			paperNote = noteId ? { ...rest, [id]: noteId } : rest;
+		},
 		openPaper(id: string, opts?: { newTab?: boolean; background?: boolean }) {
 			placeTab({ kind: 'paper', id }, opts);
 			if (!opts?.background) activePaperId = id;
@@ -597,9 +637,12 @@ export const ui = (() => {
 		closePaper(id: string): string | null {
 			const idx = tabOrder.findIndex((t) => t.kind === 'paper' && t.id === id);
 			if (idx === -1) return null;
-			// Drop the paper tab and any chat tab attached to it.
+			// Drop the paper tab and any chat/note tabs attached to it.
 			tabOrder = tabOrder.filter(
-				(t, i) => i !== idx && !(t.kind === 'paper-chat' && t.id === id)
+				(t, i) =>
+					i !== idx &&
+					!(t.kind === 'paper-chat' && t.id === id) &&
+					!(t.kind === 'note' && t.id.startsWith(`${PAPER_NOTE_PREFIX}${id}/`))
 			);
 			persistTabs();
 			if (activePaperId === id) {
@@ -668,12 +711,13 @@ export const ui = (() => {
 			activeThreadId = null;
 			persistTabs();
 		},
-		openNote(threadId: string, noteId: string, title: string, opts?: { newTab?: boolean }) {
-			placeTab({ kind: 'note', id: noteTabId(threadId, noteId), title }, opts);
+		/** `ownerKey` comes from noteOwnerKey. */
+		openNote(ownerKey: string, noteId: string, title: string, opts?: { newTab?: boolean }) {
+			placeTab({ kind: 'note', id: noteTabId(ownerKey, noteId), title }, opts);
 		},
 		/** Keep a note tab's cached label in sync after a rename. */
-		setNoteTitle(threadId: string, noteId: string, title: string) {
-			const id = noteTabId(threadId, noteId);
+		setNoteTitle(ownerKey: string, noteId: string, title: string) {
+			const id = noteTabId(ownerKey, noteId);
 			let changed = false;
 			tabOrder = tabOrder.map((t) => {
 				if (t.kind !== 'note' || t.id !== id || t.title === title) return t;
@@ -682,8 +726,8 @@ export const ui = (() => {
 			});
 			if (changed) persistTabs();
 		},
-		closeNote(threadId: string, noteId: string) {
-			const id = noteTabId(threadId, noteId);
+		closeNote(ownerKey: string, noteId: string) {
+			const id = noteTabId(ownerKey, noteId);
 			const next = tabOrder.filter((t) => !(t.kind === 'note' && t.id === id));
 			if (next.length === tabOrder.length) return;
 			tabOrder = next;

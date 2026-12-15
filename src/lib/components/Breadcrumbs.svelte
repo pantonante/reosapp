@@ -41,11 +41,17 @@
 		if (segs[0] === 'paper' && segs[1]) {
 			const p = papers.get(segs[1]);
 			const title = p?.title ?? 'paper';
-			if (!p)
-				return [
-					{ label: 'library', href: '/library' },
-					{ label: title }
-				];
+			// Sub-pages (chat, a note) link back to the paper.
+			const tail: Crumb[] = [];
+			if (segs[2] === 'notes' && segs[3]) {
+				const id = noteTabId(`paper:${segs[1]}`, segs[3]);
+				const ref = ui.openTabs.find((r) => r.kind === 'note' && r.id === id);
+				tail.push({ label: (ref?.kind === 'note' && ref.title) || 'note' });
+			} else if (segs[2]) tail.push({ label: segs[2] });
+			const paperCrumb: Crumb = tail.length
+				? { label: title, href: `/paper/${segs[1]}` }
+				: { label: title };
+			if (!p) return [{ label: 'library', href: '/library' }, paperCrumb, ...tail];
 			if (p.threadId && p.threadId !== 'inbox') {
 				const t = threads.get(p.threadId);
 				const out: Crumb[] = [{ label: 'threads', href: '/threads' }];
@@ -55,19 +61,12 @@
 					}
 				}
 				out.push({ label: t?.title ?? p.threadId, href: `/threads/${p.threadId}` });
-				out.push({ label: title });
-				return out;
+				return [...out, paperCrumb, ...tail];
 			}
 			if (p.threadId === 'inbox') {
-				return [
-					{ label: 'inbox', href: '/' },
-					{ label: title }
-				];
+				return [{ label: 'inbox', href: '/' }, paperCrumb, ...tail];
 			}
-			return [
-				{ label: 'library', href: '/library' },
-				{ label: title }
-			];
+			return [{ label: 'library', href: '/library' }, paperCrumb, ...tail];
 		}
 
 		return [{ label: segs[0] }];

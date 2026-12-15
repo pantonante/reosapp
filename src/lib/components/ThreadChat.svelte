@@ -52,14 +52,16 @@ Layout:
                              (topics / domains / keywords)
     figures/               — key figures/tables cropped from the PDF, embedded
                              in summary.md as ![](figures/<file>.png)
-    notes.md              — user's freeform notes (may be missing)
+    notes.md               — the user's quick notes (may be missing)
+    notes/<id>.md          — longer notes on this paper, shown in the paper's
+                             Notes view (same format as the thread's notes/)
     chats/<id>.jsonl       — prior per-paper conversations
 
 Defaults:
   - Prefer reading summary.md before paper.pdf — it's distilled and cheap.
   - Prior chats (this thread's and per-paper) are valid context. Skim them before answering questions about "what we discussed".
   - When the user asks about a specific paper, read its meta.json and summary.md first; open paper.pdf only if those don't answer the question.
-  - When you produce artifacts (synthesis edits, comparison tables), write them into the thread folder using meaningful filenames. When the user asks for a note, write it to notes/ in the format above so it shows up in the app.`;
+  - When you produce artifacts (synthesis edits, comparison tables), write them into the thread folder using meaningful filenames. When the user asks for a note, write it to notes/ in the format above so it shows up in the app — the thread's notes/ for notes about the thread, papers/<arxivId>/notes/ for notes about one paper.`;
 
 	const marked = new Marked({ async: false });
 	marked.use(katexExtension());

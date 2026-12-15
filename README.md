@@ -42,7 +42,7 @@ Ask Claude about a single paper, or open a **thread chat** that can read across 
 
 ## Notes that cite their sources
 
-Write markdown notes per paper, or longer **thread notes** with embedded images and video. Link papers inline, and the links open the paper. Notes are plain `.md` files, so they work with any other tool you use.
+Write markdown notes on a thread or on a single paper, with embedded images and video. Each paper has a Notes view for longer documents (yours, or ones Claude writes through MCP) plus a quick-notes scratchpad in its side panel, and both travel with the paper when you move it. Link papers inline, and the links open the paper. Notes are plain `.md` files, so they work with any other tool you use.
 
 ## A reading Queue with due dates
 
@@ -54,7 +54,7 @@ Re:OS ships an **MCP server** (`mcp/`) that gives Claude direct access to your l
 
 - browse threads, search papers, and read summaries, notes, highlights and past chats;
 - add papers from arXiv, bioRxiv, medRxiv, DOIs, publisher pages, PubMed Central or local PDFs. It hunts down an open-access PDF when there is one, and it never adds a paper twice;
-- create threads, file papers into them, and write notes that cite papers inline.
+- create threads, file papers into them, and write notes — on a thread or on a single paper — that cite papers inline.
 
 Changes made through MCP show up in the open app within seconds. So you can say *"do a literature review on diffusion policies and put it in a new thread"* and watch the thread fill in.
 
@@ -68,7 +68,8 @@ Changes made through MCP show up in the open app within seconds. So you can say 
 └── papers/<id>/
     ├── paper.pdf
     ├── summary.md         # Claude's summary, tagged
-    ├── notes.md
+    ├── notes.md           # quick notes
+    ├── notes/             # paper notes (markdown + media)
     ├── highlights.json
     └── chats/
 ```

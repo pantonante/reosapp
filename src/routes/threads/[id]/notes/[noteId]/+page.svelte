@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { threads } from '$lib/stores.svelte';
 	import NotePage from '$lib/components/NotePage.svelte';
+	import { threadNoteOwner } from '$lib/tauri/notes';
 
 	const id = $derived(page.params.id!);
 	const noteId = $derived(page.params.noteId!);
@@ -17,6 +18,6 @@
 {:else}
 	<!-- Remount per note so the outgoing note flushes its own pending save. -->
 	{#key `${id}/${noteId}`}
-		<NotePage threadSlug={id} {noteId} {startInEdit} />
+		<NotePage owner={threadNoteOwner(id)} {noteId} {startInEdit} />
 	{/key}
 {/if}

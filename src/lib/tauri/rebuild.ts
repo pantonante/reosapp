@@ -2,13 +2,12 @@ import { db } from './db';
 import {
 	listPaperArxivIds,
 	listThreadSlugs,
-	paperPdfPath,
+	existingPaperPdfPath,
 	readPaperMeta,
 	readPaperSummary,
 	readThreadMeta,
 	ensureRootLayout
 } from './fs';
-import { exists } from '@tauri-apps/plugin-fs';
 import { isMetaEmpty, parseSummaryFrontmatter } from '$lib/summary-meta';
 import type { Paper, Thread } from '$lib/types';
 
@@ -39,8 +38,7 @@ export async function rebuildCache(): Promise<RebuildResult> {
 			// Webpage-papers have no paper.pdf on disk — only record pdfPath if
 			// the file actually exists, otherwise leave it empty so the UI
 			// branches into the webpage code paths.
-			const candidatePdf = await paperPdfPath(slug, arxivId);
-			const pdfPath = (await exists(candidatePdf)) ? candidatePdf : '';
+			const pdfPath = await existingPaperPdfPath(slug, arxivId);
 			const paper: Paper = {
 				...pmeta,
 				pdfPath,

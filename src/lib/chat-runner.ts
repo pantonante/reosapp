@@ -6,6 +6,7 @@ import {
 	type ChatStreamArgs
 } from '$lib/tauri/chat';
 import { collectText, parseStreamEvent, type StreamBlock } from '$lib/tauri/stream';
+import { libraryTouched } from '$lib/tauri/external-sync';
 
 /**
  * One chat turn against the local `claude` CLI, shared by paper and thread
@@ -153,6 +154,8 @@ async function attempt(opts: ChatTurnOptions, resume: string | null, isRetry: bo
 			if (event.line.trim()) acc.stderr.push(event.line.trim());
 		} else if (event.type === 'done' || event.type === 'error') {
 			finished = true;
+			// Claude may have edited library files (meta.json, notes) directly.
+			libraryTouched();
 			if (frame) cancelAnimationFrame(frame);
 			unlisten();
 			const text = collectText(acc.blocks) || acc.live.trim() || acc.resultText.trim();

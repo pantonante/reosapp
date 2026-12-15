@@ -2,19 +2,19 @@
 	import { NotebookPen, Pencil, Trash2 } from 'lucide-svelte';
 	import { isVideoPath, noteExcerpt } from '$lib/note-format';
 	import { loadMediaBlobUrl, resolveNoteMediaPath } from '$lib/tauri/notes';
-	import type { ThreadNote } from '$lib/types';
+	import type { NoteOwner, ThreadNote } from '$lib/types';
 	import { cn } from '$lib/utils/cn';
 
 	let {
 		note,
-		threadSlug,
+		owner,
 		layout,
 		onOpen,
 		onEdit,
 		onDelete
 	}: {
 		note: ThreadNote;
-		threadSlug: string;
+		owner: NoteOwner;
 		layout: 'list' | 'grid';
 		onOpen: (e: MouseEvent) => void;
 		onEdit: (e: MouseEvent) => void;
@@ -39,7 +39,7 @@
 
 	$effect(() => {
 		const src = firstImage;
-		const slug = threadSlug;
+		const target = owner;
 		if (layout !== 'grid' || !src) {
 			thumbUrl = null;
 			return;
@@ -48,7 +48,7 @@
 		let blobUrl: string | null = null;
 		void (async () => {
 			try {
-				const path = await resolveNoteMediaPath(slug, src);
+				const path = await resolveNoteMediaPath(target, src);
 				if (!path) {
 					if (!cancelled) thumbUrl = src;
 					return;

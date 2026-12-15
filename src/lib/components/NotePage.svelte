@@ -1,30 +1,41 @@
 <script lang="ts">
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { join } from '@tauri-apps/api/path';
 	import { ask } from '@tauri-apps/plugin-dialog';
 	import { Check, Copy, Eye, FileSymlink, FolderOpen, ImagePlus, Loader2, PencilLine, Trash2 } from 'lucide-svelte';
 	import NoteEditor from '$lib/components/NoteEditor.svelte';
 	import NoteMarkdown from '$lib/components/NoteMarkdown.svelte';
-	import { ui } from '$lib/stores.svelte';
+	import { noteOwnerKey, noteOwnerPath, ui } from '$lib/stores.svelte';
 	import { notesSync } from '$lib/stores/notes.svelte';
-	import {
-		listThreadNotes,
-		notesDir,
-		readThreadNote,
-		removeThreadNote,
-		writeThreadNote
-	} from '$lib/tauri/notes';
+	import { listNotes, notesDir, readNote, removeNote, writeNote } from '$lib/tauri/notes';
 	import { revealInFinder } from '$lib/tauri/shell';
-	import type { ThreadNote } from '$lib/types';
+	import type { NoteOwner, ThreadNote } from '$lib/types';
 	import { cn } from '$lib/utils/cn';
 	import { textZoom } from '$lib/text-zoom.svelte';
 
 	let {
-		threadSlug,
+		owner,
 		noteId,
-		startInEdit = false
-	}: { threadSlug: string; noteId: string; startInEdit?: boolean } = $props();
+		startInEdit = false,
+		embedded = false,
+		leading,
+		onsaved,
+		ondeleted
+	}: {
+		owner: NoteOwner;
+		noteId: string;
+		startInEdit?: boolean;
+		/** Shown inside another view (a paper's Notes view) rather than as its own tab. */
+		embedded?: boolean;
+		/** Extra controls at the start of the toolbar. */
+		leading?: Snippet;
+		onsaved?: (note: ThreadNote) => void;
+		/** Replaces the default (going back to the owner's page) after a delete. */
+		ondeleted?: () => void;
+	} = $props();
+
+	const ownerKey = $derived(noteOwnerKey(owner));
 
 	const SAVE_DELAY_MS = 700;
 
@@ -44,7 +55,7 @@
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 	async function load() {
-		const fresh = await readThreadNote(threadSlug, noteId);
+		const fresh = await readNote(owner, noteId);
 		loaded = true;
 		// Never clobber unsaved typing with the disk copy.
 		if (dirty || saving) return;
@@ -52,8 +63,8 @@
 		if (!fresh) return;
 		title = fresh.title;
 		content = fresh.content;
-		ui.openNote(threadSlug, noteId, fresh.title);
-		ui.setNoteTitle(threadSlug, noteId, fresh.title);
+		if (!embedded) ui.openNote(ownerKey, noteId, fresh.title);
+		ui.setNoteTitle(ownerKey, noteId, fresh.title);
 		if (!focusedOnce && mode === 'edit') {
 			focusedOnce = true;
 			await tick();
@@ -90,10 +101,11 @@
 			updatedAt: new Date().toISOString()
 		};
 		try {
-			await writeThreadNote(threadSlug, next);
+			await writeNote(owner, next);
 			note = next;
 			saveError = null;
-			ui.setNoteTitle(threadSlug, noteId, next.title);
+			ui.setNoteTitle(ownerKey, noteId, next.title);
+			onsaved?.(next);
 		} catch (err) {
 			dirty = true;
 			saveError = err instanceof Error ? err.message : String(err);
@@ -130,7 +142,9 @@
 	// the note with the MCP get_note / update_note tools.
 	let refCopyState = $state<'idle' | 'copied' | 'failed'>('idle');
 	let refCopyReset: ReturnType<typeof setTimeout> | undefined;
-	const noteRef = $derived(`${noteId} in thread ${threadSlug} ("${note?.title ?? ''}")`);
+	const noteRef = $derived(
+		`${noteId} ${owner.kind === 'paper' ? `on paper ${owner.arxivId}` : `in thread ${owner.threadSlug}`} ("${note?.title ?? ''}")`
+	);
 
 	async function copyNoteRef() {
 		try {
@@ -145,7 +159,7 @@
 
 	async function reveal() {
 		await flush();
-		await revealInFinder(await join(await notesDir(threadSlug), `${noteId}.md`));
+		await revealInFinder(await join(await notesDir(owner), `${noteId}.md`));
 	}
 
 	async function deleteNote() {
@@ -157,10 +171,11 @@
 		if (!ok) return;
 		if (saveTimer) clearTimeout(saveTimer);
 		dirty = false;
-		const remaining = (await listThreadNotes(threadSlug)).filter((n) => n.id !== noteId);
-		await removeThreadNote(threadSlug, note, remaining);
-		ui.closeNote(threadSlug, noteId);
-		goto(`/threads/${threadSlug}`);
+		const remaining = (await listNotes(owner)).filter((n) => n.id !== noteId);
+		await removeNote(owner, note, remaining);
+		ui.closeNote(ownerKey, noteId);
+		if (ondeleted) ondeleted();
+		else goto(noteOwnerPath(ownerKey));
 	}
 
 	const status = $derived(
@@ -190,29 +205,32 @@
 {:else}
 	<div class="flex h-full flex-col">
 		<div class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-card px-2">
-			<div
-				class="inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-background/40 p-0.5"
-				role="tablist"
-				aria-label="Note mode"
-			>
-				{#each MODES as m (m.value)}
-					<button
-						type="button"
-						role="tab"
-						aria-selected={mode === m.value}
-						aria-label={m.label}
-						title="{m.label} (⌘E)"
-						class={cn(
-							'inline-flex items-center rounded px-2 py-1 transition-colors',
-							mode === m.value
-								? 'bg-accent/15 text-accent'
-								: 'text-muted-foreground hover:text-foreground'
-						)}
-						onclick={() => void setMode(m.value)}
-					>
-						<m.icon class="h-3.5 w-3.5" />
-					</button>
-				{/each}
+			<div class="flex items-center gap-1">
+				{@render leading?.()}
+				<div
+					class="inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-background/40 p-0.5"
+					role="tablist"
+					aria-label="Note mode"
+				>
+					{#each MODES as m (m.value)}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={mode === m.value}
+							aria-label={m.label}
+							title="{m.label} (⌘E)"
+							class={cn(
+								'inline-flex items-center rounded px-2 py-1 transition-colors',
+								mode === m.value
+									? 'bg-accent/15 text-accent'
+									: 'text-muted-foreground hover:text-foreground'
+							)}
+							onclick={() => void setMode(m.value)}
+						>
+							<m.icon class="h-3.5 w-3.5" />
+						</button>
+					{/each}
+				</div>
 			</div>
 
 			<div class="flex min-w-0 items-center gap-0.5">
@@ -304,7 +322,7 @@
 						<NoteEditor
 							bind:this={editor}
 							bind:content
-							{threadSlug}
+							{owner}
 							onchange={schedule}
 							onbusy={(n, err) => {
 								copying = n;
@@ -328,7 +346,7 @@
 						</p>
 						<div class="mt-6">
 							{#if content.trim()}
-								<NoteMarkdown {content} {threadSlug} />
+								<NoteMarkdown {content} {owner} />
 							{:else}
 								<p class="text-sm text-muted-foreground">
 									Empty note. Switch to edit mode (⌘E) or double-click to start writing.

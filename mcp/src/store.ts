@@ -47,6 +47,26 @@ export async function threadNotesDir(threadSlug: string): Promise<string> {
 	return join(await threadDir(threadSlug), NOTES_DIR);
 }
 
+export async function paperNotesDir(threadSlug: string, arxivId: string): Promise<string> {
+	return join(await paperDir(threadSlug, arxivId), NOTES_DIR);
+}
+
+/** A paper's quick notes: the free-form scratchpad the user types in the app. */
+export async function readQuickNotes(threadSlug: string, arxivId: string): Promise<string> {
+	return (await readTextOrNull(join(await paperDir(threadSlug, arxivId), 'notes.md'))) ?? '';
+}
+
+/** Where a set of notes lives: a thread or one paper. Mirrors the app's NoteOwner. */
+export type NoteOwner =
+	| { kind: 'thread'; threadSlug: string }
+	| { kind: 'paper'; threadSlug: string; arxivId: string; title: string };
+
+export async function notesDirFor(owner: NoteOwner): Promise<string> {
+	return owner.kind === 'paper'
+		? paperNotesDir(owner.threadSlug, owner.arxivId)
+		: threadNotesDir(owner.threadSlug);
+}
+
 export async function reosMetaDir(): Promise<string> {
 	return join(await papersRoot(), '_reos');
 }
@@ -130,26 +150,27 @@ export async function listThreadArtifacts(slug: string): Promise<string[]> {
 	return files.filter((f) => f.endsWith('.md')).sort();
 }
 
-// --- Thread notes ---
+// --- Notes (thread or paper) ---
 
 /** Notes in creation order (the app's display order). */
-export async function listThreadNotes(threadSlug: string): Promise<ThreadNote[]> {
-	const dir = await threadNotesDir(threadSlug);
+export async function listNotes(owner: NoteOwner): Promise<ThreadNote[]> {
+	const dir = await notesDirFor(owner);
 	const notes: ThreadNote[] = [];
 	for (const name of await listFiles(dir)) {
 		if (!name.endsWith('.md')) continue;
-		const note = await readThreadNote(threadSlug, name.slice(0, -'.md'.length));
+		const note = await readNoteIn(dir, name.slice(0, -'.md'.length));
 		if (note) notes.push(note);
 	}
 	notes.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 	return notes;
 }
 
-export async function readThreadNote(
-	threadSlug: string,
-	noteId: string
-): Promise<ThreadNote | null> {
-	const path = join(await threadNotesDir(threadSlug), `${noteId}.md`);
+export async function listThreadNotes(threadSlug: string): Promise<ThreadNote[]> {
+	return listNotes({ kind: 'thread', threadSlug });
+}
+
+async function readNoteIn(dir: string, noteId: string): Promise<ThreadNote | null> {
+	const path = join(dir, `${noteId}.md`);
 	let mtime: Date;
 	try {
 		mtime = (await stat(path)).mtime;
@@ -180,11 +201,6 @@ export async function readPaperSummary(
 ): Promise<ParsedSummary | null> {
 	const path = join(await paperDir(threadSlug, arxivId), 'summary.md');
 	return cachedParse(path, parseSummaryFrontmatter);
-}
-
-export async function readNotes(threadSlug: string, arxivId: string): Promise<string> {
-	const path = join(await paperDir(threadSlug, arxivId), 'notes.md');
-	return (await readTextOrNull(path)) ?? '';
 }
 
 export async function readPaperHighlights(

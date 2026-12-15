@@ -1,5 +1,5 @@
 // Write layer for the mutating tools (create_thread, add_paper, move_paper,
-// create_note, update_note). Kept apart from store.ts so the read path stays provably
+// create_note, update_note — notes on a thread or on a paper). Kept apart from store.ts so the read path stays provably
 // read-only. Layout and meta.json shapes mirror writeThreadMeta/writePaperMeta
 // in ../../src/lib/tauri/fs.ts; note files mirror ../../src/lib/tauri/notes.ts.
 //
@@ -20,11 +20,12 @@ import {
 import {
 	INBOX_SLUG,
 	listPaperIds,
+	notesDirFor,
 	paperDir,
 	readPaperMeta,
 	reosMetaDir,
 	threadDir,
-	threadNotesDir
+	type NoteOwner
 } from './store.js';
 import type { StoredPaper, StoredThread, ThreadNote } from './types.js';
 
@@ -230,7 +231,7 @@ export async function attachPdf(
 	return pdfPath;
 }
 
-// --- Thread notes ---
+// --- Notes (thread or paper) ---
 
 const MD_IMAGE_RE = /(!\[[^\]]*\]\(\s*)(<[^>]+>|[^)\s]+)((?:\s+"[^"]*")?\s*\))/g;
 const HTML_SRC_RE = /(\bsrc=)(["'])([^"']+)\2/g;
@@ -251,12 +252,12 @@ function localPath(ref: string): string | null {
 
 /**
  * Copy every image/video the markdown references by absolute local path into
- * the thread's notes/media/ folder and rewrite the reference to the relative
+ * the owner's notes/media/ folder and rewrite the reference to the relative
  * `media/<file>` form the app renders. URLs and existing media/ refs are left
  * untouched.
  */
 async function importLocalMedia(
-	threadSlug: string,
+	owner: NoteOwner,
 	content: string
 ): Promise<{ content: string; imported: string[] }> {
 	const sources = new Set<string>();
@@ -270,7 +271,7 @@ async function importLocalMedia(
 	}
 	if (!sources.size) return { content, imported: [] };
 
-	const mediaDir = join(await threadNotesDir(threadSlug), NOTE_MEDIA_DIR);
+	const mediaDir = join(await notesDirFor(owner), NOTE_MEDIA_DIR);
 	await mkdir(mediaDir, { recursive: true });
 	const rewritten = new Map<string, string>();
 	for (const src of sources) {
@@ -305,8 +306,8 @@ async function importLocalMedia(
 	return { content: next, imported: [...rewritten.values()] };
 }
 
-async function writeNoteFile(threadSlug: string, note: ThreadNote): Promise<string> {
-	const dir = await threadNotesDir(threadSlug);
+async function writeNoteFile(owner: NoteOwner, note: ThreadNote): Promise<string> {
+	const dir = await notesDirFor(owner);
 	await mkdir(dir, { recursive: true });
 	const path = join(dir, `${note.id}.md`);
 	await writeFile(path, serializeNote(note));
@@ -321,28 +322,28 @@ export interface NoteWriteResult {
 }
 
 export async function createNote(
-	threadSlug: string,
+	owner: NoteOwner,
 	input: { title: string; content: string }
 ): Promise<NoteWriteResult> {
 	let id = freshId('n');
-	while (await exists(join(await threadNotesDir(threadSlug), `${id}.md`))) id = freshId('n');
-	const { content, imported } = await importLocalMedia(threadSlug, input.content);
+	while (await exists(join(await notesDirFor(owner), `${id}.md`))) id = freshId('n');
+	const { content, imported } = await importLocalMedia(owner, input.content);
 	const now = new Date().toISOString();
 	const note: ThreadNote = { id, title: input.title, content, createdAt: now, updatedAt: now };
-	const path = await writeNoteFile(threadSlug, note);
+	const path = await writeNoteFile(owner, note);
 	await touchExternalChanges();
 	return { note, path, imported };
 }
 
 export async function updateNote(
-	threadSlug: string,
+	owner: NoteOwner,
 	current: ThreadNote,
 	patch: { title?: string; content?: string; mode: 'replace' | 'append' }
 ): Promise<NoteWriteResult> {
 	let body = current.content;
 	let imported: string[] = [];
 	if (patch.content !== undefined) {
-		const res = await importLocalMedia(threadSlug, patch.content);
+		const res = await importLocalMedia(owner, patch.content);
 		imported = res.imported;
 		body =
 			patch.mode === 'append'
@@ -355,7 +356,7 @@ export async function updateNote(
 		content: body,
 		updatedAt: new Date().toISOString()
 	};
-	const path = await writeNoteFile(threadSlug, note);
+	const path = await writeNoteFile(owner, note);
 	await touchExternalChanges();
 	return { note, path, imported };
 }

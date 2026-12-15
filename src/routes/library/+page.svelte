@@ -10,6 +10,22 @@
 	let search = $state('');
 	let statusFilter = $state<ReadingStatus | 'all'>('all');
 	let categoryFilter = $state<string>('all');
+	// 'all' | 'unrated' | minimum star count ('1'..'5')
+	let ratingFilter = $state<string>('all');
+
+	const hasFilters = $derived(
+		search.trim() !== '' ||
+			statusFilter !== 'all' ||
+			categoryFilter !== 'all' ||
+			ratingFilter !== 'all'
+	);
+
+	function clearFilters() {
+		search = '';
+		statusFilter = 'all';
+		categoryFilter = 'all';
+		ratingFilter = 'all';
+	}
 	let sortBy = $state<'added' | 'published' | 'title' | 'rating'>('added');
 
 	const allCategories = $derived(
@@ -21,6 +37,11 @@
 		let list = papers.items.filter((p) => {
 			if (statusFilter !== 'all' && p.readingStatus !== statusFilter) return false;
 			if (categoryFilter !== 'all' && !p.categories.includes(categoryFilter)) return false;
+			if (ratingFilter === 'unrated') {
+				if (p.rating) return false;
+			} else if (ratingFilter !== 'all' && (p.rating ?? 0) < Number(ratingFilter)) {
+				return false;
+			}
 			if (q) {
 				const hay = `${p.title} ${p.authors.join(' ')} ${p.arxivId}`.toLowerCase();
 				if (!hay.includes(q)) return false;
@@ -106,6 +127,21 @@
 				<option value={cat}>{cat}</option>
 			{/each}
 		</select>
+		<select
+			class="h-9 rounded-md border border-input bg-background px-3 text-sm"
+			bind:value={ratingFilter}
+		>
+			<option value="all">Any rating</option>
+			<option value="5">★★★★★ only</option>
+			<option value="4">★★★★ & up</option>
+			<option value="3">★★★ & up</option>
+			<option value="2">★★ & up</option>
+			<option value="1">★ & up</option>
+			<option value="unrated">Unrated</option>
+		</select>
+		{#if hasFilters}
+			<Button variant="ghost" size="sm" onclick={clearFilters}>Clear filters</Button>
+		{/if}
 		<select
 			class="h-9 rounded-md border border-input bg-background px-3 text-sm sm:ml-auto"
 			bind:value={sortBy}

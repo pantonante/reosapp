@@ -18,8 +18,9 @@ const server = new McpServer(
 	},
 	{
 		instructions: [
-			"Re:OS is the user's research library: threads (investigations) containing papers and markdown notes.",
+			"Re:OS is the user's research library: threads (investigations) containing papers, with markdown notes on threads and on individual papers.",
 			'When writing notes (create_note / update_note), always cite the papers you use by linking them inline as [text](paper:<arxivId>).',
+			'To write notes about one paper, pass paper (not thread) to create_note / update_note.',
 			'If a paper you want to cite is not in the library yet, add it first with add_paper, then link it with the arxivId add_paper returns.',
 			'Read cheaply first: get_thread, then get_paper_content (summaries/notes), then chats, and open a paper.pdf only as a last resort.'
 		].join(' ')

@@ -1,5 +1,5 @@
 // The 9 read-only tools plus 5 write tools (create_thread, add_paper, move_paper,
-// create_note, update_note). List
+// create_note, update_note). Notes belong to a thread or to one paper. List
 // tools return compact JSON; get tools return markdown. Descriptions encode the
 // cost-first reading order from the app's navigate-thread skill:
 // meta -> summary -> notes -> chats -> PDF last.
@@ -39,24 +39,26 @@ import {
 	fileExists,
 	INBOX_SLUG,
 	listChatsIn,
+	listNotes,
 	listPaperIds,
 	listThreadArtifacts,
 	listThreadNotes,
 	listThreadSlugs,
+	notesDirFor,
 	paperChatsDir,
 	paperPdfPath,
 	readChatIn,
-	readNotes,
 	readPaperHighlights,
 	readPaperMeta,
 	readPaperSummary,
+	readQuickNotes,
 	readTextOrNull,
 	readThreadMeta,
 	reosMetaDir,
 	scanLibrary,
 	threadChatsDir,
-	threadNotesDir,
-	type LibraryPaper
+	type LibraryPaper,
+	type NoteOwner
 } from './store.js';
 import type { StoredPaper, ThreadNote } from './types.js';
 
@@ -121,7 +123,7 @@ const noteParam = z
 	.string()
 	.min(1)
 	.describe(
-		`Note id (e.g. 'n1777830790430') or a title substring. A reference copied from the app reads 'n1777830790430 in thread t1777830790430 ("Title")' — pass the n… id here and the t… slug as thread.`
+		`Note id (e.g. 'n1777830790430') or a title substring. A reference copied from the app reads 'n1777830790430 in thread t1777830790430 ("Title")' for a thread note — pass the n… id here and the t… slug as thread — or 'n1777830790430 on paper 2303.04137 ("Title")' for a paper note — pass the n… id here and the arxivId as paper.`
 	);
 const paperParam = z
 	.string()
@@ -144,13 +146,44 @@ function authorsShort(authors: string[]): string {
 	return authors.length > 1 ? `${authors[0]} et al.` : authors[0];
 }
 
+function paperOwner(threadSlug: string, meta: StoredPaper): NoteOwner {
+	return { kind: 'paper', threadSlug, arxivId: meta.arxivId, title: meta.title };
+}
+
+function ownerLabel(owner: NoteOwner): string {
+	return owner.kind === 'paper'
+		? `paper ${owner.arxivId} ("${owner.title}")`
+		: `thread '${owner.threadSlug}'`;
+}
+
+/** A paper note when `paper` is given (thread then only narrows the lookup), else a thread note. */
+async function resolveNoteOwner(thread?: string, paper?: string): Promise<NoteOwner> {
+	if (paper) {
+		const { threadSlug, meta } = await resolvePaper(paper, thread);
+		return paperOwner(threadSlug, meta);
+	}
+	if (!thread) {
+		throw new ToolInputError(
+			'Pass thread (for a note in a thread) or paper (for a note on one paper).'
+		);
+	}
+	const { slug } = await resolveThread(thread);
+	return { kind: 'thread', threadSlug: slug };
+}
+
 async function paperFlags(threadSlug: string, meta: StoredPaper) {
-	const [hasPdf, summary, notes] = await Promise.all([
+	const [hasPdf, summary, notes, quick] = await Promise.all([
 		fileExists(await paperPdfPath(threadSlug, meta.arxivId)),
 		readPaperSummary(threadSlug, meta.arxivId),
-		readNotes(threadSlug, meta.arxivId)
+		listNotes(paperOwner(threadSlug, meta)),
+		readQuickNotes(threadSlug, meta.arxivId)
 	]);
-	return { hasPdf, hasSummary: summary !== null, hasNotes: notes.trim().length > 0 };
+	return {
+		hasPdf,
+		hasSummary: summary !== null,
+		noteCount: notes.length,
+		hasQuickNotes: quick.trim().length > 0
+	};
 }
 
 export function registerTools(server: McpServer): void {
@@ -208,7 +241,7 @@ Cost-first reading order for answering questions about a thread: this tool first
 Args:
   - thread: slug or title substring
 
-Returns markdown: thread meta (full question, parent/child threads), the thread's markdown notes (id, title, excerpt — read them with get_note), the papers in reading order with { arxivId, title, readingStatus, tags, contextNote, hasPdf, hasSummary, hasNotes }, ad-hoc markdown artifacts saved at the thread root, and the number of thread-level chats.`,
+Returns markdown: thread meta (full question, parent/child threads), the thread's markdown notes (id, title, excerpt — read them with get_note), the papers in reading order with { arxivId, title, readingStatus, tags, contextNote, hasPdf, hasSummary, number of paper notes, whether it has quick notes }, ad-hoc markdown artifacts saved at the thread root, and the number of thread-level chats.`,
 			inputSchema: { thread: threadParam },
 			annotations: READ_ONLY
 		},
@@ -270,7 +303,8 @@ Returns markdown: thread meta (full question, parent/child threads), the thread'
 					m.tags.length ? `tags: ${m.tags.join(', ')}` : null,
 					`pdf: ${flags.hasPdf ? 'yes' : 'no'}`,
 					`summary: ${flags.hasSummary ? 'yes' : 'no'}`,
-					`notes: ${flags.hasNotes ? 'yes' : 'no'}`
+					`notes: ${flags.noteCount}`,
+					`quick notes: ${flags.hasQuickNotes ? 'yes' : 'no'}`
 				].filter(Boolean);
 				lines.push(`- ${bits.join(' · ')}`);
 				if (m.contextNote) lines.push(`- context: ${m.contextNote}`);
@@ -348,13 +382,13 @@ Returns JSON: { total, count, offset, has_more, papers: [{ arxivId, title, autho
 			title: 'Get a Re:OS paper',
 			description: `Get one paper's full metadata and file inventory (which content exists on disk).
 
-To answer questions about the paper, call get_paper_content first — the stored summary, notes, and highlights are far cheaper than the PDF and usually suffice. Only read the returned pdf_path with your file tools when they don't answer the question (specific equations, figures, ablation numbers).
+To answer questions about the paper, call get_paper_content first — the stored summary, the paper's notes and quick notes, and highlights are far cheaper than the PDF and usually suffice. Only read the returned pdf_path with your file tools when they don't answer the question (specific equations, figures, ablation numbers).
 
 Args:
   - paper: arxivId or title substring
   - thread (optional): narrow the lookup to one thread
 
-Returns markdown: title, authors, abstract, tags/categories, reading status, rating, links, owning thread, summary frontmatter tags, and either the absolute pdf_path or (for webpage-sourced papers with no local PDF) the sourceUrl to fetch instead.`,
+Returns markdown: title, authors, abstract, tags/categories, reading status, rating, links, owning thread, summary frontmatter tags, the paper's notes (id + title), and either the absolute pdf_path or (for webpage-sourced papers with no local PDF) the sourceUrl to fetch instead.`,
 			inputSchema: { paper: paperParam, thread: threadParam.optional() },
 			annotations: READ_ONLY
 		},
@@ -362,10 +396,11 @@ Returns markdown: title, authors, abstract, tags/categories, reading status, rat
 			const found = await resolvePaper(paper, thread);
 			const { threadSlug, meta } = found;
 			const pdfPath = await paperPdfPath(threadSlug, meta.arxivId);
-			const [hasPdf, summary, notes, highlights, chatCount] = await Promise.all([
+			const [hasPdf, summary, notes, quick, highlights, chatCount] = await Promise.all([
 				fileExists(pdfPath),
 				readPaperSummary(threadSlug, meta.arxivId),
-				readNotes(threadSlug, meta.arxivId),
+				listNotes(paperOwner(threadSlug, meta)),
+				readQuickNotes(threadSlug, meta.arxivId),
 				readPaperHighlights(threadSlug, meta.arxivId),
 				paperChatsDir(threadSlug, meta.arxivId).then(countChatsIn)
 			]);
@@ -405,7 +440,8 @@ Returns markdown: title, authors, abstract, tags/categories, reading status, rat
 				lines.push('- **No local PDF** and no source URL on record.');
 			}
 			lines.push(
-				`- summary.md: ${summary !== null ? 'yes' : 'no'} · notes.md: ${notes.trim() ? 'yes' : 'no'} · highlights: ${highlights.length} · chats: ${chatCount}`,
+				`- summary.md: ${summary !== null ? 'yes' : 'no'} · quick notes (notes.md): ${quick.trim() ? 'yes' : 'no'} · notes: ${notes.length} · highlights: ${highlights.length} · chats: ${chatCount}`,
+				...notes.map((n) => `  - note **${n.title}** (\`${n.id}\`, updated ${n.updatedAt.slice(0, 10)})`),
 				'',
 				'## Abstract',
 				'',
@@ -419,12 +455,12 @@ Returns markdown: title, authors, abstract, tags/categories, reading status, rat
 		'get_paper_content',
 		{
 			title: 'Get Re:OS paper content',
-			description: `Get the stored content for a paper: the generated summary, the user's notes, and PDF highlights. This is the cheap way to learn what a paper says — prefer it over reading the PDF.
+			description: `Get the stored content for a paper: the generated summary, the user's quick notes (notes.md, a free-form scratchpad they type in the app), the paper's notes (longer markdown documents the user or an AI wrote about this paper, in full), and PDF highlights. This is the cheap way to learn what a paper says — prefer it over reading the PDF. To add or edit a paper's notes, use create_note / update_note with paper.
 
 Args:
   - paper: arxivId or title substring
   - thread (optional): narrow the lookup
-  - sections (optional): subset of ['summary', 'notes', 'highlights']; default all three
+  - sections (optional): subset of ['summary', 'notes', 'highlights'] ('notes' covers quick notes and notes); default all three
 
 Returns markdown with one section per requested part; missing content is reported as '(none)' (many papers have no summary yet — fall back to the abstract via get_paper, or the PDF path).`,
 			inputSchema: {
@@ -448,8 +484,23 @@ Returns markdown with one section per requested part; missing content is reporte
 				lines.push('## Summary', '', summary ? summary.body.trim() || '(empty)' : '(none)', '');
 			}
 			if (wanted.has('notes')) {
-				const notes = await readNotes(threadSlug, meta.arxivId);
-				lines.push('## Notes', '', notes.trim() || '(none)', '');
+				const [quick, notes] = await Promise.all([
+					readQuickNotes(threadSlug, meta.arxivId),
+					listNotes(paperOwner(threadSlug, meta))
+				]);
+				lines.push('## Quick notes', '', quick.trim() || '(none)', '');
+				lines.push(`## Notes (${notes.length})`, '');
+				if (!notes.length) lines.push('(none)', '');
+				for (const n of notes) {
+					lines.push(
+						`### ${n.title}`,
+						'',
+						`_id \`${n.id}\` · created ${n.createdAt.slice(0, 10)} · updated ${n.updatedAt.slice(0, 10)}_`,
+						'',
+						n.content.trim() || '(empty)',
+						''
+					);
+				}
 			}
 			if (wanted.has('highlights')) {
 				const highlights = await readPaperHighlights(threadSlug, meta.arxivId);
@@ -855,29 +906,43 @@ Returns markdown with the paper's arxivId and its old and new thread.`,
 		})
 	);
 
+	const noteOwnerParams = {
+		thread: threadParam
+			.optional()
+			.describe(
+				"For a thread note: the thread's slug or a title substring. With paper, only narrows the paper lookup."
+			),
+		paper: paperParam
+			.optional()
+			.describe(
+				"For a note on one paper: its arxivId (e.g. '2303.04137', 'web-...') or a title substring. Omit for a thread note."
+			)
+	};
+
 	server.registerTool(
 		'get_note',
 		{
-			title: 'Get a Re:OS thread note',
-			description: `Read one of a thread's markdown notes in full. Thread notes are free-form research notes that live in the thread itself (separate from papers and from per-paper notes.md); get_thread lists them.
+			title: 'Get a Re:OS note',
+			description: `Read one markdown note in full — a thread note or a paper note. Thread notes are research notes that live in the thread (get_thread lists them); paper notes are notes about one paper (get_paper lists them, get_paper_content includes them in full).
 
 Args:
-  - thread: slug or title substring
-  - note: note id (from get_thread) or a title substring
+  - thread: for a thread note, slug or title substring
+  - paper: for a paper note, arxivId or title substring (instead of thread)
+  - note: note id or a title substring
 
-Returns markdown: the note's title, id, dates, absolute file path, and full body. Embedded media is referenced relative to the notes folder (e.g. media/plot.png); the media folder's absolute path is included so you can open those files.`,
-			inputSchema: { thread: threadParam, note: noteParam },
+Returns markdown: the note's title, id, owner, dates, absolute file path, and full body. Embedded media is referenced relative to the notes folder (e.g. media/plot.png); the media folder's absolute path is included so you can open those files.`,
+			inputSchema: { ...noteOwnerParams, note: noteParam },
 			annotations: READ_ONLY
 		},
-		safe(async ({ thread, note }) => {
-			const { slug } = await resolveThread(thread);
-			const n = await resolveNote(slug, note);
-			const dir = await threadNotesDir(slug);
+		safe(async ({ thread, paper, note }) => {
+			const owner = await resolveNoteOwner(thread, paper);
+			const n = await resolveNote(owner, note);
+			const dir = await notesDirFor(owner);
 			return text(
 				[
 					`# ${n.title}`,
 					'',
-					`- **Note id**: ${n.id} · **Thread**: ${slug}`,
+					`- **Note id**: ${n.id} · **On**: ${ownerLabel(owner)}`,
 					`- **Created**: ${n.createdAt} · **Updated**: ${n.updatedAt}`,
 					`- **Path**: ${join(dir, `${n.id}.md`)}`,
 					`- **Media folder**: ${join(dir, NOTE_MEDIA_DIR)}`,
@@ -890,53 +955,60 @@ Returns markdown: the note's title, id, dates, absolute file path, and full body
 		})
 	);
 
-	const NOTE_CONTENT_HELP = `Content is markdown (GFM tables, task lists, and $…$ / $$…$$ math render in the app). To embed an image or video, reference a local file by absolute path — ![caption](/abs/path/plot.png), ![](~/clip.mp4), or <img src="/abs/path.png" width="400"> — and it is copied into the thread's notes/media/ folder and the link rewritten (images: png, jpg, gif, webp, svg, avif; video: mp4, mov, webm, m4v, ogv; videos use the same ![…](…) syntax and render as a player). http(s) image URLs are left as-is.
+	const NOTE_CONTENT_HELP = `Content is markdown (GFM tables, task lists, and $…$ / $$…$$ math render in the app). To embed an image or video, reference a local file by absolute path — ![caption](/abs/path/plot.png), ![](~/clip.mp4), or <img src="/abs/path.png" width="400"> — and it is copied into the note's notes/media/ folder and the link rewritten (images: png, jpg, gif, webp, svg, avif; video: mp4, mov, webm, m4v, ogv; videos use the same ![…](…) syntax and render as a player). http(s) image URLs are left as-is.
 
 Citing papers — REQUIRED: every paper the note uses, quotes, or mentions must be linked inline with [text](paper:<arxivId>), e.g. 'builds on [Diffusion Policy](paper:2303.04137)'. The app renders these as links that open the paper. Never cite a paper as plain text or a bare URL. Before writing, find each paper's arxivId with search_papers (or get_thread); if a paper is not in the library, add it FIRST with add_paper (into this thread unless it clearly belongs elsewhere) and link it with the arxivId add_paper returns — non-arXiv sources get ids like 'doi-…' or 'web-…', so always use the returned id. The response lists any paper: links that don't match a library paper; fix those before finishing.`;
+
+	const WRITE_NOTE = {
+		readOnlyHint: false,
+		destructiveHint: false,
+		idempotentHint: false,
+		openWorldHint: false
+	} as const;
 
 	server.registerTool(
 		'create_note',
 		{
-			title: 'Create a Re:OS thread note',
-			description: `Create a markdown note inside a thread. Notes live in their own section of the thread (not among the papers) and the user can read and edit them in the app — use them for syntheses, comparisons, open questions, experiment logs, or anything worth keeping alongside the thread's papers.
+			title: 'Create a Re:OS note',
+			description: `Create a markdown note on a thread or on a single paper. The user can read and edit notes in the app.
+
+- Thread note (pass thread): lives in the thread's Notes section — for syntheses, comparisons across papers, open questions, experiment logs, or anything worth keeping alongside the thread's papers.
+- Paper note (pass paper): shown in that paper's Notes view and moves with the paper — for notes about one paper: key takeaways, method details, critique, open questions, how it relates to other work, reading notes. Read the paper first (get_paper_content, then the PDF if needed) and check its existing notes there so you add to them rather than duplicate them; prefer update_note to extend an existing note.
 
 ${NOTE_CONTENT_HELP}
 
 Args:
-  - thread: slug or title substring (sub-threads work the same way)
+  - thread: for a thread note, slug or title substring (sub-threads work the same way)
+  - paper: for a paper note, arxivId or title substring (instead of thread)
   - title: short note title
   - content: markdown body (don't repeat the title as a heading)
 
-Returns markdown with the new note's id (use it with update_note / get_note) and file path.`,
+Returns markdown with the new note's id (use it with update_note / get_note, passing the same thread or paper) and file path.`,
 			inputSchema: {
-				thread: threadParam,
+				...noteOwnerParams,
 				title: z.string().trim().min(1).max(200).describe('Note title'),
 				content: z.string().describe('Markdown body')
 			},
-			annotations: {
-				readOnlyHint: false,
-				destructiveHint: false,
-				idempotentHint: false,
-				openWorldHint: false
-			}
+			annotations: WRITE_NOTE
 		},
-		safe(async ({ thread, title, content }) => {
-			const { slug } = await resolveThread(thread);
-			const res = await createNote(slug, { title, content });
-			return text(await noteWriteSummary(`Created note **${res.note.title}**`, slug, res));
+		safe(async ({ thread, paper, title, content }) => {
+			const owner = await resolveNoteOwner(thread, paper);
+			const res = await createNote(owner, { title, content });
+			return text(await noteWriteSummary(`Created note **${res.note.title}**`, owner, res));
 		})
 	);
 
 	server.registerTool(
 		'update_note',
 		{
-			title: 'Update a Re:OS thread note',
-			description: `Edit an existing thread note: rename it, replace its body, or append to it. The user may have edited the note in the app — when replacing, read it with get_note first and preserve their changes.
+			title: 'Update a Re:OS note',
+			description: `Edit an existing thread or paper note: rename it, replace its body, or append to it. The user may have edited the note in the app — when replacing, read it with get_note first and preserve their changes.
 
 ${NOTE_CONTENT_HELP}
 
 Args:
-  - thread: slug or title substring
+  - thread: for a thread note, slug or title substring
+  - paper: for a paper note, arxivId or title substring (instead of thread)
   - note: note id or title substring
   - title (optional): new title
   - content (optional): markdown to write
@@ -944,28 +1016,23 @@ Args:
 
 Returns markdown with the note's id, path, and any media that was imported.`,
 			inputSchema: {
-				thread: threadParam,
+				...noteOwnerParams,
 				note: noteParam,
 				title: z.string().trim().min(1).max(200).optional().describe('New title'),
 				content: z.string().optional().describe('Markdown body (or the part to append)'),
 				mode: z.enum(['replace', 'append']).default('replace')
 			},
-			annotations: {
-				readOnlyHint: false,
-				destructiveHint: true,
-				idempotentHint: false,
-				openWorldHint: false
-			}
+			annotations: { ...WRITE_NOTE, destructiveHint: true }
 		},
-		safe(async ({ thread, note, title, content, mode }) => {
+		safe(async ({ thread, paper, note, title, content, mode }) => {
 			if (title === undefined && content === undefined) {
 				throw new ToolInputError('Nothing to update: pass title and/or content.');
 			}
-			const { slug } = await resolveThread(thread);
-			const current = await resolveNote(slug, note);
-			const res = await updateNote(slug, current, { title, content, mode });
+			const owner = await resolveNoteOwner(thread, paper);
+			const current = await resolveNote(owner, note);
+			const res = await updateNote(owner, current, { title, content, mode });
 			const verb = content === undefined ? 'Renamed' : mode === 'append' ? 'Appended to' : 'Updated';
-			return text(await noteWriteSummary(`${verb} note **${res.note.title}**`, slug, res));
+			return text(await noteWriteSummary(`${verb} note **${res.note.title}**`, owner, res));
 		})
 	);
 }
@@ -1040,8 +1107,8 @@ async function updateExisting(
 }
 
 /** Exact id first, then a unique case-insensitive title substring. */
-async function resolveNote(threadSlug: string, query: string): Promise<ThreadNote> {
-	const notes = await listThreadNotes(threadSlug);
+async function resolveNote(owner: NoteOwner, query: string): Promise<ThreadNote> {
+	const notes = await listNotes(owner);
 	const byId = notes.find((n) => n.id === query);
 	if (byId) return byId;
 	const q = query.toLowerCase();
@@ -1051,8 +1118,8 @@ async function resolveNote(threadSlug: string, query: string): Promise<ThreadNot
 	if (!matches.length) {
 		throw new ToolInputError(
 			notes.length
-				? `No note matching '${query}' in thread '${threadSlug}'. Notes: ${notes.map((n) => `${n.title} (${n.id})`).join('; ')}`
-				: `Thread '${threadSlug}' has no notes yet — create one with create_note.`
+				? `No note matching '${query}' on ${ownerLabel(owner)}. Notes: ${notes.map((n) => `${n.title} (${n.id})`).join('; ')}`
+				: `${ownerLabel(owner)} has no notes yet — create one with create_note.`
 		);
 	}
 	throw new ToolInputError(
@@ -1062,11 +1129,11 @@ async function resolveNote(threadSlug: string, query: string): Promise<ThreadNot
 
 async function noteWriteSummary(
 	headline: string,
-	slug: string,
+	owner: NoteOwner,
 	res: NoteWriteResult
 ): Promise<string> {
 	const lines = [
-		`${headline} in thread '${slug}'.`,
+		`${headline} on ${ownerLabel(owner)}.`,
 		'',
 		`- **Note id**: ${res.note.id}`,
 		`- **Path**: ${res.path}`

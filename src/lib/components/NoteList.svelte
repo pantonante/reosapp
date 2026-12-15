@@ -3,20 +3,22 @@
 	import { goto } from '$app/navigation';
 	import { ask } from '@tauri-apps/plugin-dialog';
 	import { Plus } from 'lucide-svelte';
-	import ThreadNoteCard from '$lib/components/ThreadNoteCard.svelte';
+	import NoteCard from '$lib/components/NoteCard.svelte';
 	import { Button, Input } from '$lib/components/ui';
 	import { cn } from '$lib/utils/cn';
 	import { newNoteId } from '$lib/note-format';
-	import { noteTabPath, noteTabId, ui } from '$lib/stores.svelte';
+	import { noteOwnerKey, noteTabPath, noteTabId, ui } from '$lib/stores.svelte';
 	import { notesSync } from '$lib/stores/notes.svelte';
-	import { listThreadNotes, removeThreadNote, writeThreadNote } from '$lib/tauri/notes';
-	import type { ThreadNote } from '$lib/types';
+	import { listNotes, notesDir, removeNote, writeNote } from '$lib/tauri/notes';
+	import type { NoteOwner, ThreadNote } from '$lib/types';
 
-	let { threadSlug }: { threadSlug: string } = $props();
+	let { owner }: { owner: NoteOwner } = $props();
+
+	const ownerKey = $derived(noteOwnerKey(owner));
 
 	let notes = $state<ThreadNote[]>([]);
 	let error = $state<string | null>(null);
-	let loadedSlug: string | null = null;
+	let loadedDir: string | null = null;
 
 	let search = $state('');
 	let sortBy = $state<'created' | 'updated' | 'title'>('created');
@@ -47,10 +49,10 @@
 		return list;
 	});
 
-	async function load(slug: string) {
+	async function load(target: NoteOwner, dir: string) {
 		try {
-			const fresh = await listThreadNotes(slug);
-			if (slug !== threadSlug) return;
+			const fresh = await listNotes(target);
+			if (dir !== loadedDir) return;
 			notes = fresh;
 			error = null;
 		} catch (err) {
@@ -59,22 +61,24 @@
 	}
 
 	$effect(() => {
-		const slug = threadSlug;
+		const target = owner;
 		void notesSync.revision;
-		untrack(() => {
-			if (slug !== loadedSlug) {
-				loadedSlug = slug;
+		untrack(async () => {
+			// Keyed on the folder, so a paper moved to another thread re-reads.
+			const dir = await notesDir(target).catch(() => '');
+			if (dir !== loadedDir) {
+				loadedDir = dir;
 				notes = [];
 			}
-			void load(slug);
+			void load(target, dir);
 		});
 	});
 
 	/** Same tab model as papers: plain click previews, ⌘-click pins a new tab. */
 	function openNote(note: ThreadNote, e?: MouseEvent, edit = false) {
 		const newTab = !!(e && (e.metaKey || e.ctrlKey));
-		ui.openNote(threadSlug, note.id, note.title, { newTab });
-		goto(noteTabPath(noteTabId(threadSlug, note.id)) + (edit ? '?edit' : ''));
+		ui.openNote(ownerKey, note.id, note.title, { newTab });
+		goto(noteTabPath(noteTabId(ownerKey, note.id)) + (edit ? '?edit' : ''));
 	}
 
 	async function createNote() {
@@ -86,9 +90,9 @@
 			createdAt: now,
 			updatedAt: now
 		};
-		await writeThreadNote(threadSlug, note);
-		ui.openNote(threadSlug, note.id, note.title, { newTab: true });
-		goto(noteTabPath(noteTabId(threadSlug, note.id)) + '?edit');
+		await writeNote(owner, note);
+		ui.openNote(ownerKey, note.id, note.title, { newTab: true });
+		goto(noteTabPath(noteTabId(ownerKey, note.id)) + '?edit');
 	}
 
 	async function deleteNote(note: ThreadNote) {
@@ -98,8 +102,8 @@
 		);
 		if (!ok) return;
 		const remaining = notes.filter((n) => n.id !== note.id);
-		await removeThreadNote(threadSlug, note, remaining);
-		ui.closeNote(threadSlug, note.id);
+		await removeNote(owner, note, remaining);
+		ui.closeNote(ownerKey, note.id);
 		notes = remaining;
 	}
 </script>
@@ -148,9 +152,9 @@
 	{/if}
 	<div class={viewMode === 'grid' ? 'grid gap-2 md:grid-cols-2 xl:grid-cols-3' : 'space-y-1.5'}>
 		{#each visibleNotes as note (note.id)}
-			<ThreadNoteCard
+			<NoteCard
 				{note}
-				{threadSlug}
+				{owner}
 				layout={viewMode}
 				onOpen={(e) => openNote(note, e)}
 				onEdit={(e) => openNote(note, e, true)}

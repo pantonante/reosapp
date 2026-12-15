@@ -1,12 +1,12 @@
 # reos-mcp-server
 
-MCP (Model Context Protocol) server for the Re:OS paper library. Lets Claude Code / Claude Desktop chat with your papers and research threads from outside the app: browse threads, search papers, read summaries/notes/highlights and past chats, get PDF paths to read directly — and create threads, add papers, and write markdown notes into threads.
+MCP (Model Context Protocol) server for the Re:OS paper library. Lets Claude Code / Claude Desktop chat with your papers and research threads from outside the app: browse threads, search papers, read summaries/notes/highlights and past chats, get PDF paths to read directly — and create threads, add papers, and write markdown notes on threads and on individual papers.
 
 ## How it works
 
 - Bootstraps from `~/.reos/config.json` → `papersDir` (the same config the app writes).
 - Works on the library **directly on disk** — the filesystem is Re:OS's source of truth. It never touches the app's SQLite cache, so it works whether or not the app is running.
-- **Read-only except five write tools**: `create_thread` and `add_paper` create new folders/files (`threads/<slug>/meta.json`, `papers/<id>/{meta.json,paper.pdf}`), and `add_paper` may move a paper's folder out of the inbox into a thread. `move_paper` moves a paper's folder between threads (or to/from the inbox). `create_note` / `update_note` write thread notes (`threads/<slug>/notes/<id>.md`) and copy embedded media into `notes/media/`; notes are the only files ever edited in place. Nothing is ever deleted. The read path (`store.ts`) only imports `readFile`/`readdir`/`stat`; all writes live in `mutate.ts`.
+- **Read-only except five write tools**: `create_thread` and `add_paper` create new folders/files (`threads/<slug>/meta.json`, `papers/<id>/{meta.json,paper.pdf}`), and `add_paper` may move a paper's folder out of the inbox into a thread. `move_paper` moves a paper's folder between threads (or to/from the inbox). `create_note` / `update_note` write thread notes (`threads/<slug>/notes/<id>.md`) or paper notes (`threads/<slug>/papers/<id>/notes/<id>.md`) and copy embedded media into that `notes/media/`; notes are the only files ever edited in place. A paper's `notes.md` (the user's quick notes) is only ever read. Nothing is ever deleted. The read path (`store.ts`) only imports `readFile`/`readdir`/`stat`; all writes live in `mutate.ts`.
 - **App sync**: every write bumps `_reos/external-changes.json`. The app polls that marker (on focus and every 5s) and pulls new threads/papers into its cache (`src/lib/tauri/external-sync.ts`) — no manual "Rebuild cache" needed.
 - No PDF text extraction: tools return the absolute `paper.pdf` path and the client reads the PDF natively.
 
@@ -27,7 +27,8 @@ On-disk layout it reads:
         ├── meta.json
         ├── paper.pdf          # absent for webpage-sourced papers
         ├── summary.md         # frontmatter (topics/domains/keywords) + prose
-        ├── notes.md
+        ├── notes.md           # quick notes (the user's scratchpad; read-only here)
+        ├── notes/             # paper notes, same format as thread notes
         ├── highlights.json
         └── chats/<chatId>.jsonl
 ```
@@ -40,14 +41,14 @@ On-disk layout it reads:
 | `get_thread` | One thread in full: question, ordered papers, artifacts, chat count |
 | `search_papers` | Search/list papers by query, thread, status, tags; paginated |
 | `get_paper` | Full metadata + file inventory + `pdf_path` (or `sourceUrl`) |
-| `get_paper_content` | Summary, notes, and highlights — the cheap way to read a paper |
+| `get_paper_content` | Summary, quick notes, the paper's notes (in full), and highlights — the cheap way to read a paper |
 | `list_chats` | Past chat sessions for a thread or paper |
 | `get_chat` | Messages of one chat session (`last_n` to tail) |
 | `get_vocabulary` | Library-wide tag vocabulary (`_reos/vocabulary.md`) |
-| `get_note` | One thread note in full (notes are listed by `get_thread`) |
+| `get_note` | One thread or paper note in full (listed by `get_thread` / `get_paper`) |
 | `create_thread` | Create a thread (title, optional question and parent thread) |
-| `create_note` | Write a markdown note into a thread; local image/video paths in the markdown are copied into `notes/media/`. Papers must be cited as `[text](paper:<arxivId>)` (added with `add_paper` first if missing); the response flags links that don't resolve |
-| `update_note` | Rename a note, replace its body, or append to it |
+| `create_note` | Write a markdown note on a thread (`thread`) or on one paper (`paper`); local image/video paths in the markdown are copied into `notes/media/`. Papers must be cited as `[text](paper:<arxivId>)` (added with `add_paper` first if missing); the response flags links that don't resolve |
+| `update_note` | Rename a thread or paper note, replace its body, or append to it |
 | `move_paper` | Move a paper (with its PDF, summary, notes, highlights, chats) to another thread or the inbox; optional new context note |
 | `add_paper` | Add a paper by arXiv/AlphaXiv/bioRxiv/medRxiv ID or URL, any DOI or URL (journal page, PubMed Central, direct PDF link), or a local PDF path — into a thread or the inbox. Fetches metadata + PDF, dedups against the library |
 

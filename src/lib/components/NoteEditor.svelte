@@ -4,18 +4,19 @@
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import PaperLinkPicker from '$lib/components/PaperLinkPicker.svelte';
 	import { MEDIA_EXTENSIONS, paperLinkMarkdown } from '$lib/note-format';
-	import type { Paper } from '$lib/types';
+	import type { NoteOwner, Paper } from '$lib/types';
 	import { saveNoteMedia } from '$lib/tauri/notes';
 	import { cn } from '$lib/utils/cn';
 
 	let {
 		content = $bindable(),
-		threadSlug,
+		owner,
 		onchange,
 		onbusy
 	}: {
 		content: string;
-		threadSlug: string;
+		/** Where the note lives; pasted media is saved into its notes/media/. */
+		owner: NoteOwner;
 		/** Fired after every user edit (typing or inserted media). */
 		onchange: () => void;
 		/** Number of media files currently being copied, and the last error. */
@@ -137,14 +138,14 @@
 	async function addMedia(items: { name: string; read: () => Promise<Uint8Array> }[]) {
 		if (!items.length) return;
 		const at = caret();
-		const slug = threadSlug;
+		const target = owner;
 		copying += items.length;
 		let error: string | null = null;
 		onbusy?.(copying, null);
 		const snippets: string[] = [];
 		for (const item of items) {
 			try {
-				const rel = await saveNoteMedia(slug, item.name, await item.read());
+				const rel = await saveNoteMedia(target, item.name, await item.read());
 				snippets.push(snippet(rel, item.name));
 			} catch (err) {
 				error = `Couldn't save ${item.name}: ${err instanceof Error ? err.message : String(err)}`;
@@ -206,7 +207,7 @@
 <PaperLinkPicker
 	bind:open={pickerOpen}
 	bind:query={pickerQuery}
-	{threadSlug}
+	threadSlug={owner.threadSlug}
 	onPick={onPickPaper}
 	onCancel={onCancelPick}
 />

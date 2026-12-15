@@ -117,10 +117,10 @@ export interface SummaryMeta {
 }
 
 /**
- * A free-form markdown note that belongs to a thread (not to a paper). Stored
- * as `threads/<slug>/notes/<id>.md` with a small YAML frontmatter block; media
- * it embeds lives next to it in `notes/media/` and is referenced relatively
- * (`![](media/plot.png)`).
+ * A free-form markdown note that belongs to a thread or to a paper. Stored as
+ * `<owner folder>/notes/<id>.md` with a small YAML frontmatter block; media it
+ * embeds lives next to it in `notes/media/` and is referenced relatively
+ * (`![](media/plot.png)`). See NoteOwner.
  */
 export interface ThreadNote {
 	id: string;
@@ -130,3 +130,12 @@ export interface ThreadNote {
 	createdAt: string;
 	updatedAt: string;
 }
+
+/**
+ * Where a set of notes lives. Thread notes: `threads/<slug>/notes/`. Paper
+ * notes: `threads/<slug>/papers/<arxivId>/notes/`, so they move and are
+ * deleted with the paper's folder. `paperId` is the app id (routes, tabs).
+ */
+export type NoteOwner =
+	| { kind: 'thread'; threadSlug: string }
+	| { kind: 'paper'; threadSlug: string; arxivId: string; paperId: string };

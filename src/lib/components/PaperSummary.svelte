@@ -4,7 +4,7 @@
 	import { katexExtension } from '$lib/utils/markdown-katex';
 	import { Button, Dialog, Textarea } from '$lib/components/ui';
 	import type { Paper } from '$lib/types';
-	import { join } from '@tauri-apps/api/path';
+	import { joinPath } from '$lib/storage';
 	import { INBOX_SLUG, paperDir, readPaperSummary } from '$lib/tauri/fs';
 	import { loadMediaBlobUrl } from '$lib/tauri/notes';
 	import { toolIcon, toolVerb } from '$lib/tauri/stream';
@@ -127,7 +127,7 @@
 			const dir = await paperDir(paper.threadId ?? INBOX_SLUG, paper.arxivId);
 			for (const img of imgs) {
 				const src = decodeURIComponent(img.dataset.summarySrc!.replace(/^file:\/\//i, ''));
-				const path = src.startsWith('/') ? src : await join(dir, src.replace(/^\.\//, ''));
+				const path = src.startsWith('/') ? src : joinPath(dir, src.replace(/^\.\//, ''));
 				try {
 					const url = await figureUrl(path);
 					// A reload may have replaced the cache while we awaited.
