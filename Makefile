@@ -5,6 +5,7 @@
 #   make build     # `tauri build` (release)
 #   make install   # build + copy ReOS.app into /Applications
 #   make uninstall # remove the installed app
+#   make dmg       # Apple Silicon .dmg, as CI builds it
 #   make clean     # remove build artifacts (frontend + rust target)
 
 APP_NAME    := ReOS.app
@@ -13,7 +14,7 @@ APP_BUNDLE  := $(BUNDLE_DIR)/$(APP_NAME)
 INSTALL_DIR := /Applications
 INSTALLED   := $(INSTALL_DIR)/$(APP_NAME)
 
-.PHONY: all build install uninstall clean check verify-install help
+.PHONY: all build install uninstall clean check verify-install help dmg
 
 all: install
 
@@ -22,6 +23,7 @@ help:
 	@echo "  build     - build the release bundle ($(APP_BUNDLE))"
 	@echo "  install   - build and copy to $(INSTALLED)"
 	@echo "  uninstall - remove $(INSTALLED)"
+	@echo "  dmg       - build an Apple Silicon, ad-hoc signed .dmg"
 	@echo "  clean     - remove build artifacts"
 	@echo "  check     - run svelte-check"
 
@@ -42,6 +44,12 @@ install: build
 	@echo "Clearing macOS quarantine attribute…"
 	-xattr -dr com.apple.quarantine "$(INSTALLED)"
 	@echo "Installed: $(INSTALLED)"
+
+dmg:
+	npm install
+	rustup target add aarch64-apple-darwin
+	APPLE_SIGNING_IDENTITY=- npx tauri build --target aarch64-apple-darwin --bundles dmg
+	@ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
 
 uninstall:
 	@if [ -d "$(INSTALLED)" ]; then \

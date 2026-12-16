@@ -78,13 +78,80 @@ The folder is the source of truth; the app's database is only a cache you can re
 
 ---
 
-## Getting started
+## Install
 
-Re:OS is a macOS app built with Tauri and SvelteKit. Paper summaries and chat use the [Claude Code](https://claude.com/claude-code) CLI, so you need it installed and signed in.
+Re:OS runs on Apple Silicon Macs (M1 or later). Intel Macs aren't supported.
+
+### 1. Install Claude Code
+
+Paper summaries and chat run through the [Claude Code](https://claude.com/claude-code) CLI, on your own Claude subscription. Install it and sign in once:
+
+```sh
+curl -fsSL https://claude.ai/install.sh | bash
+claude        # follow the sign-in prompt, then quit with /exit
+```
+
+For figures in summaries, also install poppler: `brew install poppler` (needs [Homebrew](https://brew.sh)). Without it, summaries still work, just without images. If macOS asks to install the command line developer tools the first time a summary runs, say yes; that provides `python3`.
+
+### 2. Download Re:OS
+
+Grab `ReOS_<version>_aarch64.dmg` from the [latest release](https://github.com/pantonante/reosapp/releases/latest), open it, and drag **ReOS** into **Applications**.
+
+### 3. Open it the first time
+
+Re:OS isn't signed with an Apple Developer ID, so the first time you open it macOS says it can't verify the app. To allow it:
+
+1. Open ReOS from Applications. When the warning appears, click **Done** (not *Move to Trash*).
+2. Open **System Settings → Privacy & Security**, scroll down to the message about ReOS, and click **Open Anyway**.
+3. Open ReOS again and confirm with **Open Anyway**.
+
+Or skip all that with one Terminal command:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/ReOS.app
+```
+
+You only do this once per version. On first launch, Re:OS asks where to keep your papers folder. Settings live in `~/.reos/config.json`.
+
+### 4. Optional: use your library from Claude Code or Claude Desktop
+
+Each release also has `reos-mcp.mjs`, the MCP server in a single file. It needs [Node.js](https://nodejs.org) 18 or later. Save it somewhere stable, for example `~/.reos/reos-mcp.mjs`, then register it with Claude Code:
+
+```sh
+claude mcp add --scope user reos -- node ~/.reos/reos-mcp.mjs
+```
+
+For Claude Desktop, add this to `~/Library/Application Support/Claude/claude_desktop_config.json` (use the full path, `~` doesn't work here):
+
+```json
+{
+  "mcpServers": {
+    "reos": {
+      "command": "node",
+      "args": ["/Users/<you>/.reos/reos-mcp.mjs"]
+    }
+  }
+}
+```
+
+### Updating
+
+Download the new `.dmg` from [Releases](https://github.com/pantonante/reosapp/releases) and drag ReOS into Applications again, replacing the old one. Your papers and settings aren't touched. If you use the MCP server, replace `reos-mcp.mjs` too.
+
+---
+
+## Building from source
+
+Needs Node.js, Rust and the Claude Code CLI.
 
 ```sh
 make install     # build ReOS.app and copy it to /Applications
 npm run dev      # or run it in development
+make dmg         # build the .dmg that releases ship
 ```
 
-On first launch, Re:OS asks where to keep your papers folder. Settings live in `~/.reos/config.json`. See [`mcp/README.md`](mcp/README.md) to connect the MCP server to Claude.
+See [`mcp/README.md`](mcp/README.md) to build and connect the MCP server from source.
+
+### Publishing a release
+
+Releases are automatic. Every push to `main` runs the [Release workflow](.github/workflows/release.yml): if the version in `package.json` hasn't been released yet, it builds the `.dmg` and `reos-mcp.mjs` on GitHub and publishes them as release `v<version>` (about 10 minutes). If the version was already released, it does nothing. So bump the version in a commit, push, and friends get the update.

@@ -12,7 +12,13 @@ use tokio::process::Command;
 ///    Max OAuth session and we never silently bill against the API.
 pub fn prepare(cmd: &mut Command) {
     let inherited_path = std::env::var("PATH").unwrap_or_default();
+    // Claude Code's native installer puts `claude` in ~/.local/bin, which the
+    // GUI PATH never includes.
+    let local_bin = dirs::home_dir()
+        .map(|h| h.join(".local/bin").to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut parts: Vec<&str> = vec![
+        local_bin.as_str(),
         "/opt/homebrew/bin",
         "/usr/local/bin",
         "/usr/bin",
@@ -20,9 +26,9 @@ pub fn prepare(cmd: &mut Command) {
         "/usr/sbin",
         "/sbin",
     ];
-    if !inherited_path.is_empty() {
-        parts.push(inherited_path.as_str());
-    }
+    parts.push(inherited_path.as_str());
+    // An empty PATH entry means "the current directory"; never add one.
+    parts.retain(|p| !p.is_empty());
     cmd.env("PATH", parts.join(":"));
 
     cmd.env_remove("ANTHROPIC_API_KEY");
