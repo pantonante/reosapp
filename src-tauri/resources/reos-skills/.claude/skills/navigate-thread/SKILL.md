@@ -89,7 +89,7 @@ updatedAt: <ISO timestamp>
 
 Link papers inline with `[text](paper:<arxivId>)` — the arxivId is the paper's folder name under `papers/` (e.g. `[Diffusion Policy](paper:2303.04137)`); the app renders it as a link that opens the paper. Link papers wherever a note discusses them.
 
-To embed an image or video, copy the file into `notes/media/` and reference it relatively — `![caption](media/plot.png)`; videos (`.mp4`, `.mov`, `.webm`) use the same syntax and render as a player. When editing an existing note, keep its frontmatter, preserve the user's edits, and bump `updatedAt`.
+To embed an image or video (including a paper's `figures/*.png`), copy the file into `notes/media/` and reference it relatively — `![caption](media/plot.png)`, never by absolute or `../` path; videos (`.mp4`, `.mov`, `.webm`) use the same syntax and render as a player. When editing an existing note, keep its frontmatter, preserve the user's edits, and bump `updatedAt`.
 
 ## Writing artifacts
 

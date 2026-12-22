@@ -10,8 +10,9 @@
 
 import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import {
+	BARE_MEDIA_PATH,
 	MEDIA_EXTENSIONS,
 	NOTE_MEDIA_DIR,
 	mediaFileName,
@@ -233,15 +234,26 @@ export async function attachPdf(
 
 // --- Notes (thread or paper) ---
 
-const MD_IMAGE_RE = /(!\[[^\]]*\]\(\s*)(<[^>]+>|[^)\s]+)((?:\s+"[^"]*")?\s*\))/g;
+const MD_IMAGE_RE = new RegExp(
+	String.raw`(!\[[^\]]*\]\(\s*)(<[^>]+>|${BARE_MEDIA_PATH}|[^)\s]+)((?:\s+"[^"]*")?\s*\))`,
+	'g'
+);
 const HTML_SRC_RE = /(\bsrc=)(["'])([^"']+)\2/g;
 
-/** An absolute local path (`/…`, `~/…`, `file://…`) — the only refs we import. */
-function localPath(ref: string): string | null {
+/** An image whose target is a local path outside notes/media/. */
+const LOCAL_IMAGE_RE = /!\[[^\]]*\]\(\s*<?(?:\/|~\/|\.\.\/|file:\/\/)[^\n]*/i;
+
+/**
+ * The refs we import: absolute local paths (`/…`, `~/…`, `file://…`), and
+ * `../…` relative to the notes folder, which the app's fs layer refuses to
+ * read (Tauri rejects `..`).
+ */
+function localPath(ref: string, notesDir: string): string | null {
 	let p = ref.trim();
 	if (p.startsWith('<') && p.endsWith('>')) p = p.slice(1, -1);
 	if (/^file:\/\//i.test(p)) p = p.replace(/^file:\/\//i, '');
 	else if (p.startsWith('~/')) p = join(homedir(), p.slice(2));
+	else if (p.startsWith('../')) p = resolve(notesDir, p);
 	else if (!p.startsWith('/')) return null;
 	try {
 		return decodeURIComponent(p);
@@ -251,27 +263,36 @@ function localPath(ref: string): string | null {
 }
 
 /**
- * Copy every image/video the markdown references by absolute local path into
- * the owner's notes/media/ folder and rewrite the reference to the relative
+ * Copy every image/video the markdown references by local path into the
+ * owner's notes/media/ folder and rewrite the reference to the relative
  * `media/<file>` form the app renders. URLs and existing media/ refs are left
- * untouched.
+ * untouched. A local image we can't parse is an error: saved as is, it would
+ * show up as raw text in the app with nobody told.
  */
 async function importLocalMedia(
 	owner: NoteOwner,
 	content: string
 ): Promise<{ content: string; imported: string[] }> {
+	const unparsed = content.replace(MD_IMAGE_RE, '').match(LOCAL_IMAGE_RE);
+	if (unparsed) {
+		throw new MutateInputError(
+			`Can't read the image path in '${unparsed[0]}'. Wrap it in angle brackets, ![caption](</path/to/file.png>), ` +
+				`and use a supported type (${MEDIA_EXTENSIONS.join(', ')}).`
+		);
+	}
+	const notesDir = await notesDirFor(owner);
 	const sources = new Set<string>();
 	for (const m of content.matchAll(MD_IMAGE_RE)) {
-		const p = localPath(m[2]);
+		const p = localPath(m[2], notesDir);
 		if (p) sources.add(p);
 	}
 	for (const m of content.matchAll(HTML_SRC_RE)) {
-		const p = localPath(m[3]);
+		const p = localPath(m[3], notesDir);
 		if (p) sources.add(p);
 	}
 	if (!sources.size) return { content, imported: [] };
 
-	const mediaDir = join(await notesDirFor(owner), NOTE_MEDIA_DIR);
+	const mediaDir = join(notesDir, NOTE_MEDIA_DIR);
 	await mkdir(mediaDir, { recursive: true });
 	const rewritten = new Map<string, string>();
 	for (const src of sources) {
@@ -297,7 +318,7 @@ async function importLocalMedia(
 	}
 
 	const swap = (ref: string) => {
-		const p = localPath(ref);
+		const p = localPath(ref, notesDir);
 		return (p && rewritten.get(p)) ?? ref;
 	};
 	const next = content

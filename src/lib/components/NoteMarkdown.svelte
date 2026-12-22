@@ -4,7 +4,7 @@
 	import { katexExtension } from '$lib/utils/markdown-katex';
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { isVideoPath, PAPER_LINK_SCHEME } from '$lib/note-format';
+	import { BARE_MEDIA_PATH, isVideoPath, PAPER_LINK_SCHEME } from '$lib/note-format';
 	import { papers, ui } from '$lib/stores.svelte';
 	import { loadMediaBlobUrl, resolveNoteMediaPath } from '$lib/tauri/notes';
 	import { openExternal } from '$lib/tauri/shell';
@@ -18,6 +18,25 @@
 
 	const marked = new Marked({ async: false });
 	marked.use(katexExtension());
+	// `![caption](/Users/me/My Drive/fig.png)`: marked rejects a path with bare
+	// spaces and would print the source, so read it as the image it's meant to be.
+	const SPACED_IMAGE_RE = new RegExp(
+		String.raw`^!\[([^\]]*)\]\(\s*(${BARE_MEDIA_PATH})(?:\s+"([^"]*)")?\s*\)`
+	);
+	marked.use({
+		extensions: [
+			{
+				name: 'spacedImage',
+				level: 'inline',
+				start: (src) => src.match(/!\[/)?.index,
+				tokenizer(src) {
+					const m = SPACED_IMAGE_RE.exec(src);
+					if (!m || !/\s/.test(m[2])) return undefined;
+					return { type: 'image', raw: m[0], text: m[1], href: m[2], title: m[3] ?? null };
+				}
+			}
+		]
+	});
 	// Markdown has no video syntax: `![caption](clip.mp4)` renders as a player.
 	marked.use({
 		renderer: {

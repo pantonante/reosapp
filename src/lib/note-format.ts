@@ -30,6 +30,15 @@ const IMAGE_TYPES: Record<string, string> = {
 
 export const MEDIA_EXTENSIONS = [...Object.keys(IMAGE_TYPES), ...Object.keys(VIDEO_TYPES)];
 
+/**
+ * Regex source for a local media path written bare in `![…](…)`, spaces
+ * included. CommonMark wants `<…>` or `%20` around those, but paths such as
+ * `/Users/me/My Drive/fig.png` get pasted as they are. Parentheses must be
+ * balanced and the path must end in a media extension, which is what tells
+ * the end of the path apart from a title or the rest of the line.
+ */
+export const BARE_MEDIA_PATH = `(?:[^()<>\\n]|\\([^()<>\\n]*\\))+?\\.(?:${MEDIA_EXTENSIONS.flatMap((e) => [e, e.toUpperCase()]).join('|')})`;
+
 function extensionOf(path: string): string {
 	const clean = path.split(/[?#]/)[0];
 	const dot = clean.lastIndexOf('.');
