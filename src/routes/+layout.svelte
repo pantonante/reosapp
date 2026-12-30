@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { config, papers, summaryMeta, threads, ui } from '$lib/stores.svelte';
+	import { isS3Configured } from '$lib/types';
 	import { theme } from '$lib/theme.svelte';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import PaperTabs from '$lib/components/PaperTabs.svelte';
@@ -12,9 +13,11 @@
 	import AddPaperModal from '$lib/components/AddPaperModal.svelte';
 	import NewThreadModal from '$lib/components/NewThreadModal.svelte';
 	import BulkSummaryModal from '$lib/components/BulkSummaryModal.svelte';
+	import ThreadProposalModal from '$lib/components/ThreadProposalModal.svelte';
 	import FirstRunWizard from '$lib/components/FirstRunWizard.svelte';
 	import ThreadView from '$lib/components/ThreadView.svelte';
 	import { cn } from '$lib/utils/cn';
+	import { isS3Active } from '$lib/storage';
 	import {
 		LIBRARY_TOUCHED_EVENT,
 		pruneMissingPapers,
@@ -55,7 +58,7 @@
 			const full = !!opts.full && due;
 			const { stale, changed } = await syncExternalChanges({ force: full });
 			let pruned = 0;
-			if (stale || full) {
+			if (stale || (full && !isS3Active())) {
 				lastPruneAt = Date.now();
 				pruned = await pruneMissingPapers();
 			}
@@ -92,9 +95,12 @@
 			theme.apply();
 			await config.load();
 			startSnapshots();
-			if (config.value.papersDir) {
+			if (config.value.papersDir || isS3Configured(config.value.s3)) {
 				await Promise.all([papers.load(), threads.load(), summaryMeta.load()]);
-				await pullExternalChanges({ full: true });
+				booting = false;
+				// Sync external edits in the background without blocking first paint.
+				void pullExternalChanges({ full: true });
+				return;
 			}
 			booting = false;
 		})();
@@ -107,7 +113,9 @@
 		};
 	});
 
-	const needsWizard = $derived(!booting && !config.value.papersDir);
+	const needsWizard = $derived(
+		!booting && !config.value.papersDir && !isS3Configured(config.value.s3)
+	);
 
 	// SvelteKit unmounts a route's page whenever the route changes, so a thread
 	// page would rebuild from scratch every time you switch tabs. Instead the
@@ -206,4 +214,5 @@
 	<AddPaperModal />
 	<NewThreadModal />
 	<BulkSummaryModal />
+	<ThreadProposalModal />
 {/if}

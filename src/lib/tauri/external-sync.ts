@@ -15,7 +15,7 @@
 // cached at all — a fresh stamp just tells open note views to re-read the disk.
 
 import type { Paper, Thread } from '$lib/types';
-import { layout, storage } from '$lib/storage';
+import { isS3Active, layout, refreshS3Index, storage } from '$lib/storage';
 import { db } from './db';
 import {
 	INBOX_SLUG,
@@ -92,9 +92,22 @@ export interface ExternalSyncResult {
 export async function syncExternalChanges(
 	opts: { force?: boolean } = {}
 ): Promise<ExternalSyncResult> {
+	let s3RemoteChanged = false;
+	if (isS3Active()) {
+		// Checks HEAD on `_reos/external-changes.json` in B2 (1 fast request on a
+		// pooled HTTP/2 connection), and reloads the remote object list only when an
+		// outside writer (MCP, iOS) touched the bucket.
+		s3RemoteChanged = await refreshS3Index(false).catch((e) => {
+			console.warn('[reos] S3 index check failed', e);
+			return false;
+		});
+	}
 	const stamp = await readChangeStamp();
 	const synced = await db.getMeta(SYNCED_KEY);
 	const stale = !!stamp && (!synced || synced < stamp);
+	// In S3 mode there is no Finder editing files behind the bucket's back:
+	// if neither the B2 change-stamp ETag nor its timestamp moved, skip the full walk.
+	if (isS3Active() && !s3RemoteChanged && !stale) return { stale: false, changed: false };
 	if (!stale && !opts.force) return { stale: false, changed: false };
 
 	const threads = new Map((await db.getAllThreads()).map((t) => [t.id, t]));

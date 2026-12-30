@@ -36,6 +36,7 @@ import {
 } from './sources.js';
 import {
 	countChatsIn,
+	ensureReadablePdfPath,
 	fileExists,
 	INBOX_SLUG,
 	listChatsIn,
@@ -428,8 +429,9 @@ Returns markdown: title, authors, abstract, tags/categories, reading status, rat
 			}
 			lines.push('', '## Files');
 			if (hasPdf) {
+				const localPdf = (await ensureReadablePdfPath(pdfPath)) ?? pdfPath;
 				lines.push(
-					`- **pdf_path**: ${pdfPath}`,
+					`- **pdf_path**: ${localPdf}`,
 					'  (read directly with your file tools — but try get_paper_content first, it is far cheaper)'
 				);
 			} else if (meta.sourceUrl) {

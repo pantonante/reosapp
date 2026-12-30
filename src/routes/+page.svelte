@@ -93,6 +93,15 @@
 					</button>
 				{/each}
 			</div>
+			{#if unfiled.length > 0}
+				<Button
+					variant="outline"
+					onclick={() => ui.openThreadProposal(unfiled.map((p) => p.id))}
+				>
+					<Sparkles class="h-4 w-4" />
+					Suggest threads
+				</Button>
+			{/if}
 			<Button onclick={() => (ui.addPaperOpen = true)}>
 				<Plus class="h-4 w-4" />
 				Add paper
@@ -143,6 +152,18 @@
 						onclick={(e) => open(p.id, e)}
 						onmiddleclick={() => openInBackground(p.id)}
 					/>
+					<button
+						type="button"
+						class="absolute right-14 top-2 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground group-hover:opacity-100"
+						onclick={(e) => {
+							e.stopPropagation();
+							ui.openThreadProposal([p.id]);
+						}}
+						aria-label="Suggest thread"
+						title="Suggest thread"
+					>
+						<Sparkles class="h-3.5 w-3.5" />
+					</button>
 					<QueueButton paper={p} class="absolute right-8 top-2 opacity-0 group-hover:opacity-100" />
 					<button
 						class="absolute right-2 top-2 rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
@@ -166,7 +187,7 @@
 						<th class="px-3 py-2 text-left font-medium">Added</th>
 						<th class="px-3 py-2 text-left font-medium">Status</th>
 						<th class="px-3 py-2 text-left font-medium">Rating</th>
-						<th class="w-14 px-2 py-2"><span class="sr-only">Actions</span></th>
+						<th class="w-20 px-2 py-2"><span class="sr-only">Actions</span></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -203,6 +224,18 @@
 								{p.rating ? '★'.repeat(p.rating) : '—'}
 							</td>
 							<td class="whitespace-nowrap px-2 py-2">
+								<button
+									type="button"
+									class="rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+									onclick={(e) => {
+										e.stopPropagation();
+										ui.openThreadProposal([p.id]);
+									}}
+									aria-label="Suggest thread"
+									title="Suggest thread"
+								>
+									<Sparkles class="h-3 w-3" />
+								</button>
 								<QueueButton paper={p} class="opacity-0 group-hover:opacity-100" />
 								<button
 									class="rounded p-1 opacity-0 transition-opacity hover:bg-destructive/15 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"

@@ -13,6 +13,7 @@
 	function reset() {
 		title = '';
 		question = '';
+		ui.newThreadParentId = null;
 	}
 
 	async function create() {

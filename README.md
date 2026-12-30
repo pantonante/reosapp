@@ -12,7 +12,7 @@ Everything lives in plain folders on your disk. No account and no lock-in. The l
 
 - **Threads.** Start a thread for each thing you're figuring out, and give it a guiding research question. Nest threads into sub-threads by dragging one onto another. Mark each one active, paused, concluded or archived as the work moves on.
 - **An Inbox for everything else.** Papers land in the Inbox until you file them. Drag a paper onto a thread to move it; its PDF, notes, highlights and chats go with it.
-- **Library, Archive and Graph views** give you every paper at once, every finished thread, and the connections between them.
+- **Library and Archive views** give you every paper at once and every finished thread.
 
 ## Add papers from anywhere
 
@@ -22,11 +22,7 @@ Paste an **arXiv**, **AlphaXiv**, **bioRxiv** or **medRxiv** link or ID and Re:O
 
 Each paper gets a practical summary written by Claude. It covers what the paper does, what's new, and whether it matters, without the academic padding. Key figures and tables are cropped out of the PDF and placed inline. Summarize one paper or a whole thread in one go, and rate papers as you get through them.
 
-Every summary is also tagged with **topics, domains and keywords** drawn from a shared library vocabulary. Tags stay consistent across hundreds of papers, which is what powers the Graph.
-
-## See how your reading connects
-
-The **Graph** view links papers that share topics, domains or keywords. That surfaces the "Gaussian splatting for robotics" paper sitting next to the "Gaussian splatting for space telescopes" one, even though they live in different threads.
+Every summary is also tagged with **topics, domains and keywords** drawn from a shared library vocabulary, keeping tags consistent across hundreds of papers.
 
 ## Read properly
 
@@ -142,12 +138,12 @@ Download the new `.dmg` from [Releases](https://github.com/pantonante/reosapp/re
 
 ## Building from source
 
-Needs Node.js, Rust and the Claude Code CLI.
+Needs Node.js, Rust, [`just`](https://github.com/casey/just) and the Claude Code CLI.
 
 ```sh
-make install     # build ReOS.app and copy it to /Applications
+just install     # build ReOS.app and copy it to /Applications
 npm run dev      # or run it in development
-make dmg         # build the .dmg that releases ship
+just dmg         # build the .dmg that releases ship
 ```
 
 See [`mcp/README.md`](mcp/README.md) to build and connect the MCP server from source.

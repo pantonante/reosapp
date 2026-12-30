@@ -6,7 +6,14 @@
 
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { papersRoot } from './config.js';
+import { papersRoot, storageBackend } from './config.js';
+import {
+	s3FileExists,
+	s3ListDir,
+	s3MaterializeFile,
+	s3ModifiedAt,
+	s3ReadText
+} from './s3.js';
 import { NOTES_DIR, parseNote } from './note-format.js';
 import { parseSummaryFrontmatter, type ParsedSummary } from './summary-meta.js';
 import type {
@@ -78,6 +85,8 @@ export async function reosMetaDir(): Promise<string> {
 const parseCache = new Map<string, { mtimeMs: number; value: unknown }>();
 
 export async function fileExists(path: string): Promise<boolean> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return s3FileExists(backend.s3, path);
 	try {
 		return (await stat(path)).isFile();
 	} catch {
@@ -85,7 +94,16 @@ export async function fileExists(path: string): Promise<boolean> {
 	}
 }
 
+/** Materialize a PDF on local disk on demand (used when get_paper returns pdf_path to Claude). */
+export async function ensureReadablePdfPath(path: string): Promise<string | null> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return s3MaterializeFile(backend.s3, path);
+	return (await fileExists(path)) ? path : null;
+}
+
 export async function readTextOrNull(path: string): Promise<string | null> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return s3ReadText(backend.s3, path);
 	try {
 		return await readFile(path, 'utf-8');
 	} catch {
@@ -95,6 +113,16 @@ export async function readTextOrNull(path: string): Promise<string | null> {
 
 /** Mtime-cached parse of a file; null when missing/unreadable/malformed. */
 async function cachedParse<T>(path: string, parse: (raw: string) => T): Promise<T | null> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') {
+		const raw = await s3ReadText(backend.s3, path);
+		if (raw === null) return null;
+		try {
+			return parse(raw);
+		} catch {
+			return null;
+		}
+	}
 	let mtimeMs: number;
 	try {
 		mtimeMs = (await stat(path)).mtimeMs;
@@ -116,6 +144,8 @@ async function cachedParse<T>(path: string, parse: (raw: string) => T): Promise<
 }
 
 async function listSubdirs(dir: string): Promise<string[]> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return (await s3ListDir(backend.s3, dir)).subdirs;
 	try {
 		const entries = await readdir(dir, { withFileTypes: true });
 		return entries.filter((e) => e.isDirectory()).map((e) => e.name);
@@ -125,6 +155,8 @@ async function listSubdirs(dir: string): Promise<string[]> {
 }
 
 async function listFiles(dir: string): Promise<string[]> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return (await s3ListDir(backend.s3, dir)).files;
 	try {
 		const entries = await readdir(dir, { withFileTypes: true });
 		return entries.filter((e) => e.isFile()).map((e) => e.name);
@@ -171,11 +203,17 @@ export async function listThreadNotes(threadSlug: string): Promise<ThreadNote[]>
 
 async function readNoteIn(dir: string, noteId: string): Promise<ThreadNote | null> {
 	const path = join(dir, `${noteId}.md`);
-	let mtime: Date;
-	try {
-		mtime = (await stat(path)).mtime;
-	} catch {
-		return null;
+	const backend = await storageBackend();
+	let mtime: Date | null;
+	if (backend.kind === 's3') {
+		mtime = await s3ModifiedAt(backend.s3, path);
+		if (!mtime) return null;
+	} else {
+		try {
+			mtime = (await stat(path)).mtime;
+		} catch {
+			return null;
+		}
 	}
 	const raw = await readTextOrNull(path);
 	return raw === null ? null : parseNote(noteId, raw, mtime.toISOString());

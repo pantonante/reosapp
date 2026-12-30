@@ -479,7 +479,7 @@
 							class="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
 							class:text-destructive={airdropError}
 							onclick={airdropPaper}
-							title={airdropError ?? 'AirDrop the Google Drive link to this PDF'}
+							title={airdropError ?? 'AirDrop a shareable link to this PDF'}
 							aria-label="AirDrop Drive link"
 						>
 							<Share class="h-3.5 w-3.5" />
@@ -615,6 +615,16 @@
 												<span class="h-2 w-2 animate-pulse rounded-full bg-accent"></span>
 												moving…
 											</span>
+										{:else if currentThreadId === 'inbox'}
+											<button
+												type="button"
+												class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+												onclick={() => ui.openThreadProposal([paper.id])}
+												title="Propose a thread for this paper"
+											>
+												<Sparkles class="h-3 w-3" />
+												Suggest
+											</button>
 										{/if}
 									</div>
 									<button

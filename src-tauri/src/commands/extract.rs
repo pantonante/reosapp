@@ -1,7 +1,10 @@
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
+use tauri::State;
 use tokio::process::Command;
+
+use crate::s3::{S3Manager, SharedS3Manager};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +80,13 @@ fn parse_metadata(json_str: &str) -> Result<ExtractedMetadata, String> {
 }
 
 #[tauri::command]
-pub async fn extract_pdf_metadata(args: ExtractPdfArgs) -> Result<ExtractedMetadata, String> {
+pub async fn extract_pdf_metadata(
+    args: ExtractPdfArgs,
+    s3_mgr: State<'_, SharedS3Manager>,
+) -> Result<ExtractedMetadata, String> {
+    if !std::path::Path::new(&args.pdf_path).exists() && S3Manager::active_config()?.is_some() {
+        let _ = s3_mgr.ensure_cached_file(&args.pdf_path).await?;
+    }
     if !std::path::Path::new(&args.pdf_path).exists() {
         return Err(format!("PDF not found at: {}", args.pdf_path));
     }

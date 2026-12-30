@@ -10,7 +10,6 @@
 		Archive,
 		Settings,
 		Search,
-		Network,
 		ListTodo
 	} from 'lucide-svelte';
 
@@ -18,10 +17,9 @@
 
 	const items: NavItem[] = [
 		{ href: '/', label: 'Inbox', icon: Inbox, match: (p) => p === '/' },
-		{ href: '/queue', label: 'Queue', icon: ListTodo, match: (p) => p.startsWith('/queue') },
 		{ href: '/threads', label: 'Threads', icon: Layers, match: (p) => p.startsWith('/threads') },
+		{ href: '/queue', label: 'Queue', icon: ListTodo, match: (p) => p.startsWith('/queue') },
 		{ href: '/library', label: 'Library', icon: Library, match: (p) => p.startsWith('/library') },
-		{ href: '/graph', label: 'Graph', icon: Network, match: (p) => p.startsWith('/graph') },
 		{ href: '/archive', label: 'Archive', icon: Archive, match: (p) => p.startsWith('/archive') }
 	];
 

@@ -11,7 +11,7 @@ import {
 	INBOX_SLUG
 } from './tauri/fs';
 import { loadConfig, saveConfig as persistConfig } from './tauri/config';
-import { storageConfigChanged } from './storage';
+import { applyStorageConfig, resetS3State } from './storage';
 
 // --- Papers store ---
 
@@ -99,12 +99,18 @@ function createPapersStore() {
 		// Disk first so DB never references a missing folder; not transactional.
 		// Invariant: a paper belongs to at most one thread. Strips stray membership
 		// from any thread other than the destination as a defensive guard.
-		async move(id: string, toThreadId: string) {
+		async move(id: string, toThreadId: string, opts?: { contextNote?: string }) {
 			const current = items.find((i) => i.id === id);
 			if (!current) return;
 			const fromSlug = current.threadId ?? INBOX_SLUG;
 			const toSlug = toThreadId || INBOX_SLUG;
 			if (fromSlug === toSlug) return;
+			const nextNote =
+				opts?.contextNote !== undefined
+					? opts.contextNote.trim()
+					: fromSlug === INBOX_SLUG
+						? (current.contextNote ?? '')
+						: '';
 			const candidatePdfPath = await movePaperFolder(fromSlug, toSlug, current.arxivId);
 			// Webpage-papers have no `paper.pdf` on disk — keep pdfPath empty
 			// rather than pointing at a nonexistent file in the new thread.
@@ -117,18 +123,27 @@ function createPapersStore() {
 					});
 				}
 			}
+			let nextOrder: number | undefined = undefined;
 			if (toSlug !== INBOX_SLUG) {
 				const dest = threads.get(toSlug);
-				if (dest && !dest.papers.some((p) => p.paperId === id)) {
-					await threads.update(toSlug, {
-						papers: [
-							...dest.papers,
-							{ paperId: id, contextNote: '', order: dest.papers.length }
-						]
-					});
+				if (dest) {
+					nextOrder = dest.papers.length;
+					if (!dest.papers.some((p) => p.paperId === id)) {
+						await threads.update(toSlug, {
+							papers: [
+								...dest.papers,
+								{ paperId: id, contextNote: nextNote, order: nextOrder }
+							]
+						});
+					}
 				}
 			}
-			await this.update(id, { threadId: toSlug, pdfPath: newPdfPath });
+			await this.update(id, {
+				threadId: toSlug,
+				pdfPath: newPdfPath,
+				orderInThread: nextOrder,
+				contextNote: nextNote || undefined
+			});
 		}
 	};
 }
@@ -338,12 +353,17 @@ function createConfigStore() {
 		},
 		async load() {
 			value = await loadConfig();
+			applyStorageConfig(value);
 			loaded = true;
 		},
 		async update(patch: Partial<ReosConfig>) {
+			const s3Changed = 's3' in patch;
 			value = { ...value, ...patch };
 			await persistConfig(value);
-			if ('papersDir' in patch) storageConfigChanged();
+			if ('papersDir' in patch || s3Changed) {
+				if (s3Changed) await resetS3State().catch(() => {});
+				applyStorageConfig(value);
+			}
 		}
 	};
 }
@@ -421,6 +441,8 @@ export const ui = (() => {
 	let newThreadOpen = $state(false);
 	let newThreadParentId = $state<string | null>(null);
 	let bulkSummaryOpen = $state(false);
+	let threadProposalOpen = $state(false);
+	let threadProposalPaperIds = $state<string[]>([]);
 	let addPaperTargetThreadId = $state<string | null>(null);
 	// Input to import as soon as the Add paper modal opens (e.g. from Quick Open).
 	let addPaperPrefill = $state<string | null>(null);
@@ -543,6 +565,22 @@ export const ui = (() => {
 		},
 		set bulkSummaryOpen(v) {
 			bulkSummaryOpen = v;
+		},
+		get threadProposalOpen() {
+			return threadProposalOpen;
+		},
+		set threadProposalOpen(v) {
+			threadProposalOpen = v;
+		},
+		get threadProposalPaperIds() {
+			return threadProposalPaperIds;
+		},
+		set threadProposalPaperIds(v: string[]) {
+			threadProposalPaperIds = v;
+		},
+		openThreadProposal(paperIds: string[] = []) {
+			threadProposalPaperIds = paperIds;
+			threadProposalOpen = true;
 		},
 		get addPaperPrefill() {
 			return addPaperPrefill;
