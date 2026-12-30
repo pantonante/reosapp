@@ -16,6 +16,7 @@
 	import FirstRunWizard from '$lib/components/FirstRunWizard.svelte';
 	import ThreadView from '$lib/components/ThreadView.svelte';
 	import { cn } from '$lib/utils/cn';
+	import { isS3Active } from '$lib/storage';
 	import {
 		LIBRARY_TOUCHED_EVENT,
 		pruneMissingPapers,
@@ -56,7 +57,7 @@
 			const full = !!opts.full && due;
 			const { stale, changed } = await syncExternalChanges({ force: full });
 			let pruned = 0;
-			if (stale || full) {
+			if (stale || (full && !isS3Active())) {
 				lastPruneAt = Date.now();
 				pruned = await pruneMissingPapers();
 			}
@@ -95,7 +96,10 @@
 			startSnapshots();
 			if (config.value.papersDir || isS3Configured(config.value.s3)) {
 				await Promise.all([papers.load(), threads.load(), summaryMeta.load()]);
-				await pullExternalChanges({ full: true });
+				booting = false;
+				// Sync external edits in the background without blocking first paint.
+				void pullExternalChanges({ full: true });
+				return;
 			}
 			booting = false;
 		})();

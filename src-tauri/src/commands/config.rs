@@ -1,11 +1,18 @@
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 const KEYCHAIN_SERVICE: &str = "ai.relari.reos.s3";
+
+fn secret_mem_cache() -> &'static Mutex<HashMap<String, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 fn default_max_cache_mb() -> u64 {
     250
@@ -32,6 +39,11 @@ pub fn keychain_get_s3_secret(access_key_id: &str) -> Option<String> {
     if acct.is_empty() {
         return None;
     }
+    if let Ok(guard) = secret_mem_cache().lock() {
+        if let Some(cached) = guard.get(acct) {
+            return Some(cached.clone());
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         let out = Command::new("/usr/bin/security")
@@ -56,6 +68,9 @@ pub fn keychain_get_s3_secret(access_key_id: &str) -> Option<String> {
         if secret.is_empty() {
             None
         } else {
+            if let Ok(mut guard) = secret_mem_cache().lock() {
+                guard.insert(acct.to_string(), secret.clone());
+            }
             Some(secret)
         }
     }
@@ -99,6 +114,9 @@ pub fn keychain_set_s3_secret(access_key_id: &str, secret: &str) -> Result<(), S
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             return Err(format!("macOS Keychain rejected saving S3 secret: {}", err.trim()));
+        }
+        if let Ok(mut guard) = secret_mem_cache().lock() {
+            guard.insert(acct.to_string(), sec.to_string());
         }
         Ok(())
     }

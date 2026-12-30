@@ -602,6 +602,7 @@ impl S3Client {
 /// Shared Tauri state managing the B2 object index + bounded LRU file cache.
 pub struct S3Manager {
     instance_id: String,
+    cached_client: RwLock<Option<(S3Client, S3Config)>>,
     index_loaded: RwLock<bool>,
     objects: RwLock<BTreeMap<String, S3ObjectMeta>>,
     last_stamp: RwLock<Option<String>>,
@@ -619,15 +620,15 @@ impl Default for S3Manager {
 impl S3Manager {
     pub fn new() -> Self {
         let instance_id = format!("mac-{}-{}", std::process::id(), now_ms());
-        let mgr = Self {
+        Self {
             instance_id,
+            cached_client: RwLock::new(None),
             index_loaded: RwLock::new(false),
             objects: RwLock::new(BTreeMap::new()),
             last_stamp: RwLock::new(None),
             lru: Mutex::new(load_lru_disk()),
             pinned_prefixes: RwLock::new(HashSet::new()),
-        };
-        mgr
+        }
     }
 
     pub fn cache_files_root() -> Result<PathBuf, String> {
@@ -689,8 +690,18 @@ impl S3Manager {
         }
     }
 
-    /// Reset cached index when bucket/endpoint changes.
+    pub async fn get_client(&self) -> Result<(S3Client, S3Config), String> {
+        if let Some(pair) = self.cached_client.read().await.as_ref() {
+            return Ok(pair.clone());
+        }
+        let pair = Self::active_client()?;
+        *self.cached_client.write().await = Some(pair.clone());
+        Ok(pair)
+    }
+
+    /// Reset cached client and index when bucket/endpoint/config changes.
     pub async fn reset(&self) {
+        *self.cached_client.write().await = None;
         *self.index_loaded.write().await = false;
         self.objects.write().await.clear();
         *self.last_stamp.write().await = None;
@@ -750,7 +761,7 @@ impl S3Manager {
     /// Check if `_reos/external-changes.json` moved in B2 (or `force` full list), refreshing the index if needed.
     /// Returns `true` if external changes were detected.
     pub async fn refresh_if_changed(&self, force: bool) -> Result<bool, String> {
-        let (client, _) = Self::active_client()?;
+        let (client, _) = self.get_client().await?;
         self.ensure_index(&client).await?;
 
         let head = client.head_object(CHANGE_STAMP_KEY).await?;
@@ -790,7 +801,7 @@ impl S3Manager {
     }
 
     pub async fn exists(&self, path: &str) -> Result<bool, String> {
-        let (client, _) = Self::active_client()?;
+        let (client, _) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         if key.is_empty() {
@@ -814,7 +825,7 @@ impl S3Manager {
     }
 
     pub async fn list(&self, path: &str) -> Result<Vec<DirEntry>, String> {
-        let (client, _) = Self::active_client()?;
+        let (client, _) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         let prefix = if key.is_empty() {
@@ -857,7 +868,7 @@ impl S3Manager {
     }
 
     pub async fn modified_at(&self, path: &str) -> Result<Option<String>, String> {
-        let (client, _) = Self::active_client()?;
+        let (client, _) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         let objects = self.objects.read().await;
@@ -867,7 +878,7 @@ impl S3Manager {
     /// Ensure `key` is downloaded in `~/.reos/cache/files/<key>` matching the latest ETag,
     /// touch its LRU timestamp, enforce the cache budget, and return its local path.
     pub async fn ensure_cached_file(&self, path: &str) -> Result<Option<PathBuf>, String> {
-        let (client, cfg) = Self::active_client()?;
+        let (client, cfg) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         if key.is_empty() {
@@ -898,7 +909,6 @@ impl S3Manager {
                             last_accessed_ms: now_ms(),
                         },
                     );
-                    save_lru_disk(&lru);
                     return Ok(Some(local_path));
                 }
             }
@@ -960,7 +970,7 @@ impl S3Manager {
     }
 
     pub async fn write_bytes(&self, path: &str, bytes: Vec<u8>) -> Result<(), String> {
-        let (client, cfg) = Self::active_client()?;
+        let (client, cfg) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         if key.is_empty() {
@@ -992,7 +1002,7 @@ impl S3Manager {
 
     /// Upload a file that was already written to `~/.reos/cache/files/<key>` via binary fs IPC.
     pub async fn upload_local_cached_file(&self, path: &str) -> Result<(), String> {
-        let (client, cfg) = Self::active_client()?;
+        let (client, cfg) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         if key.is_empty() {
@@ -1076,7 +1086,7 @@ impl S3Manager {
     }
 
     pub async fn remove(&self, path: &str) -> Result<(), String> {
-        let (client, _) = Self::active_client()?;
+        let (client, _) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let key = Self::normalize_key(path)?;
         if key.is_empty() {
@@ -1134,7 +1144,7 @@ impl S3Manager {
     }
 
     pub async fn move_path(&self, from: &str, to: &str) -> Result<(), String> {
-        let (client, cfg) = Self::active_client()?;
+        let (client, cfg) = self.get_client().await?;
         self.ensure_index(&client).await?;
         let src = Self::normalize_key(from)?;
         let dst = Self::normalize_key(to)?;
@@ -1285,7 +1295,7 @@ impl S3Manager {
         if Self::active_config()?.is_none() {
             return Ok(None);
         }
-        let (client, _) = Self::active_client()?;
+        let (client, _) = self.get_client().await?;
         self.ensure_index(&client).await?;
 
         let rel_dir = Self::normalize_key(abs_dir)?;
