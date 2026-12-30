@@ -1,20 +1,39 @@
+import { isS3Configured, type ReosConfig } from '$lib/types';
 import { localStorage, resetLocalRoot } from './local';
+import { resetS3Root, s3Storage } from './s3';
 import type { LibraryStorage } from './types';
 
 export type { DirEntry, LibraryStorage } from './types';
 export { INBOX_SLUG, joinPath, layout } from './layout';
+export * from './s3';
 
-// The active backend. The Mac app always uses the local folder; the iOS apps
-// will install a Google Drive backend at startup with setStorage().
+// The active backend: Backblaze B2 / S3 when enabled in config, else the local folder.
 let active: LibraryStorage = localStorage;
+let s3Active = false;
 
 export function setStorage(backend: LibraryStorage): void {
 	active = backend;
+	s3Active = backend === s3Storage;
 }
 
-/** Call after the papers folder changes so cached locations are dropped. */
+export function isS3Active(): boolean {
+	return s3Active;
+}
+
+export function applyStorageConfig(cfg: ReosConfig): void {
+	resetLocalRoot();
+	resetS3Root();
+	if (isS3Configured(cfg.s3)) {
+		setStorage(s3Storage);
+	} else {
+		setStorage(localStorage);
+	}
+}
+
+/** Call after the papers folder or S3 config changes so cached locations are dropped. */
 export function storageConfigChanged(): void {
 	resetLocalRoot();
+	resetS3Root();
 }
 
 /** Forwards to the active backend, so importers never hold a stale one. */

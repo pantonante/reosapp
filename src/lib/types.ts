@@ -95,18 +95,44 @@ export interface ChatSummary {
 	messageCount: number;
 }
 
+export interface S3Config {
+	enabled: boolean;
+	endpoint: string;
+	region?: string;
+	bucket: string;
+	accessKeyId: string;
+	/** Only sent when setting/updating; stored in macOS Keychain, never in config.json. */
+	secretAccessKey: string;
+	/** True when a secret is already stored in macOS Keychain for `accessKeyId`. */
+	hasSecret?: boolean;
+	/** Max size in MB for the local on-demand file cache (~/.reos/cache/files). */
+	maxCacheMb: number;
+}
+
+export function isS3Configured(s3?: S3Config | null): boolean {
+	return !!(
+		s3?.enabled &&
+		s3.endpoint?.trim() &&
+		s3.bucket?.trim() &&
+		s3.accessKeyId?.trim() &&
+		(s3.secretAccessKey?.trim() || s3.hasSecret)
+	);
+}
+
 export interface ReosConfig {
 	papersDir: string | null;
 	/** Default model for chats; unset means Sonnet. */
 	chatModel?: ChatModel | null;
+	/** S3-compatible object storage (Backblaze B2, Cloudflare R2, etc.). */
+	s3?: S3Config | null;
 }
 
 export type ChatModel = 'sonnet' | 'opus';
 
 /**
  * Structured metadata extracted from the YAML frontmatter at the top of each
- * `summary.md`. Cached in SQLite so the graph view doesn't have to read every
- * file on load. Arrays are normalized to lowercase, hyphenated, deduped tags.
+ * `summary.md`. Cached in SQLite for summary status indicators and shared
+ * library vocabulary. Arrays are normalized to lowercase, hyphenated, deduped tags.
  */
 export interface SummaryMeta {
 	paperId: string;

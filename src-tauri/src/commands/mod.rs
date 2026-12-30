@@ -5,4 +5,5 @@ pub mod extract;
 pub mod finder;
 pub mod paper_text;
 pub mod rebuild_cache;
+pub mod s3;
 pub mod share;

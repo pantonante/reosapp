@@ -50,8 +50,8 @@ export async function rebuildCache(): Promise<RebuildResult> {
 			papers.push(paper);
 			paperCount++;
 
-			// wipeAll cleared summary_meta; repopulate it from summary.md so the
-			// Graph view doesn't need a separate reindex after a rebuild.
+			// wipeAll cleared summary_meta; repopulate it from summary.md so
+			// summary badges and vocabulary stay ready without a separate reindex.
 			const summary = await readPaperSummary(slug, arxivId);
 			if (summary) {
 				const { meta } = parseSummaryFrontmatter(summary);

@@ -8,9 +8,18 @@
 // pulls new threads/papers into its cache (src/lib/tauri/external-sync.ts)
 // and re-reads the open thread's notes.
 
-import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { storageBackend } from './config.js';
+import {
+	s3DeletePrefix,
+	s3DirExists,
+	s3FileExists,
+	s3MovePrefix,
+	s3PutBytes,
+	s3PutText
+} from './s3.js';
 import {
 	BARE_MEDIA_PATH,
 	MEDIA_EXTENSIONS,
@@ -36,6 +45,8 @@ export class MutateInputError extends Error {}
 export const EXTERNAL_CHANGES_FILE = 'external-changes.json';
 
 async function exists(path: string): Promise<boolean> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return s3DirExists(backend.s3, path);
 	try {
 		await stat(path);
 		return true;
@@ -44,14 +55,66 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
+async function fileOnlyExists(path: string): Promise<boolean> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return s3FileExists(backend.s3, path);
+	try {
+		return (await stat(path)).isFile();
+	} catch {
+		return false;
+	}
+}
+
+async function writeText(path: string, text: string): Promise<void> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') {
+		await s3PutText(backend.s3, path, text);
+		return;
+	}
+	await writeFile(path, text);
+}
+
+async function writeBinary(path: string, bytes: Uint8Array): Promise<void> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') {
+		await s3PutBytes(backend.s3, path, bytes);
+		return;
+	}
+	await writeFile(path, bytes);
+}
+
+async function ensureDir(path: string): Promise<void> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') return;
+	await mkdir(path, { recursive: true });
+}
+
+async function removeDir(path: string): Promise<void> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') {
+		await s3DeletePrefix(backend.s3, path);
+		return;
+	}
+	await rm(path, { recursive: true, force: true });
+}
+
+async function moveDir(fromPath: string, toPath: string): Promise<void> {
+	const backend = await storageBackend();
+	if (backend.kind === 's3') {
+		await s3MovePrefix(backend.s3, fromPath, toPath);
+		return;
+	}
+	await rename(fromPath, toPath);
+}
+
 async function writeJson(path: string, value: unknown): Promise<void> {
-	await writeFile(path, JSON.stringify(value, null, 2));
+	await writeText(path, JSON.stringify(value, null, 2));
 }
 
 /** Bump the marker the app watches to know its cache is stale. */
 export async function touchExternalChanges(): Promise<void> {
 	const dir = await reosMetaDir();
-	await mkdir(dir, { recursive: true });
+	await ensureDir(dir);
 	await writeJson(join(dir, EXTERNAL_CHANGES_FILE), {
 		updatedAt: new Date().toISOString(),
 		source: 'reos-mcp-server'
@@ -61,8 +124,8 @@ export async function touchExternalChanges(): Promise<void> {
 /** Mirror of ensureRootLayout's inbox bootstrap, for libraries never opened in the app. */
 export async function ensureInbox(): Promise<void> {
 	const dir = await threadDir(INBOX_SLUG);
-	if (await exists(join(dir, 'meta.json'))) return;
-	await mkdir(join(dir, 'papers'), { recursive: true });
+	if (await fileOnlyExists(join(dir, 'meta.json'))) return;
+	await ensureDir(join(dir, 'papers'));
 	const now = new Date().toISOString();
 	const meta: StoredThread = {
 		id: INBOX_SLUG,
@@ -103,7 +166,7 @@ export async function createThread(input: {
 		parentId: input.parentId
 	};
 	const dir = await threadDir(id);
-	await mkdir(join(dir, 'papers'), { recursive: true });
+	await ensureDir(join(dir, 'papers'));
 	await writeJson(join(dir, 'meta.json'), meta);
 	await touchExternalChanges();
 	return meta;
@@ -169,14 +232,14 @@ export async function writeNewPaper(
 	};
 	let pdfPath: string | null = null;
 	try {
-		await mkdir(dir, { recursive: true });
+		await ensureDir(dir);
 		if (pdf) {
 			pdfPath = join(dir, 'paper.pdf');
-			await writeFile(pdfPath, pdf);
+			await writeBinary(pdfPath, pdf);
 		}
 		await writeJson(join(dir, 'meta.json'), meta);
 	} catch (err) {
-		await rm(dir, { recursive: true, force: true }).catch(() => {});
+		await removeDir(dir).catch(() => {});
 		throw err;
 	}
 	await touchExternalChanges();
@@ -206,8 +269,8 @@ export async function movePaper(
 	if (!current) throw new Error(`Paper ${arxivId} has no meta.json in thread '${fromSlug}'.`);
 	if (toSlug === INBOX_SLUG) await ensureInbox();
 	const orderInThread = toSlug === INBOX_SLUG ? undefined : await nextOrder(toSlug);
-	await mkdir(join(await threadDir(toSlug), 'papers'), { recursive: true });
-	await rename(fromDir, toDir);
+	await ensureDir(join(await threadDir(toSlug), 'papers'));
+	await moveDir(fromDir, toDir);
 	const next: StoredPaper = {
 		...current,
 		orderInThread,
@@ -226,8 +289,8 @@ export async function attachPdf(
 	pdf: Uint8Array
 ): Promise<string> {
 	const pdfPath = join(await paperDir(threadSlug, arxivId), 'paper.pdf');
-	if (await exists(pdfPath)) throw new Error(`${arxivId} already has a PDF at ${pdfPath}.`);
-	await writeFile(pdfPath, pdf);
+	if (await fileOnlyExists(pdfPath)) throw new Error(`${arxivId} already has a PDF at ${pdfPath}.`);
+	await writeBinary(pdfPath, pdf);
 	await touchExternalChanges();
 	return pdfPath;
 }
@@ -293,7 +356,7 @@ async function importLocalMedia(
 	if (!sources.size) return { content, imported: [] };
 
 	const mediaDir = join(notesDir, NOTE_MEDIA_DIR);
-	await mkdir(mediaDir, { recursive: true });
+	await ensureDir(mediaDir);
 	const rewritten = new Map<string, string>();
 	for (const src of sources) {
 		const ext = src.split('.').pop()?.toLowerCase() ?? '';
@@ -310,10 +373,15 @@ async function importLocalMedia(
 		}
 		if (!info.isFile()) throw new MutateInputError(`Not a file: ${src}`);
 		let name = mediaFileName(basename(src));
-		for (let i = 1; await exists(join(mediaDir, name)); i++) {
+		for (let i = 1; await fileOnlyExists(join(mediaDir, name)); i++) {
 			name = `${i}-${mediaFileName(basename(src))}`;
 		}
-		await copyFile(src, join(mediaDir, name));
+		const backend = await storageBackend();
+		if (backend.kind === 's3') {
+			await s3PutBytes(backend.s3, join(mediaDir, name), await readFile(src));
+		} else {
+			await copyFile(src, join(mediaDir, name));
+		}
 		rewritten.set(src, `${NOTE_MEDIA_DIR}/${name}`);
 	}
 
@@ -329,9 +397,9 @@ async function importLocalMedia(
 
 async function writeNoteFile(owner: NoteOwner, note: ThreadNote): Promise<string> {
 	const dir = await notesDirFor(owner);
-	await mkdir(dir, { recursive: true });
+	await ensureDir(dir);
 	const path = join(dir, `${note.id}.md`);
-	await writeFile(path, serializeNote(note));
+	await writeText(path, serializeNote(note));
 	return path;
 }
 
@@ -347,7 +415,7 @@ export async function createNote(
 	input: { title: string; content: string }
 ): Promise<NoteWriteResult> {
 	let id = freshId('n');
-	while (await exists(join(await notesDirFor(owner), `${id}.md`))) id = freshId('n');
+	while (await fileOnlyExists(join(await notesDirFor(owner), `${id}.md`))) id = freshId('n');
 	const { content, imported } = await importLocalMedia(owner, input.content);
 	const now = new Date().toISOString();
 	const note: ThreadNote = { id, title: input.title, content, createdAt: now, updatedAt: now };

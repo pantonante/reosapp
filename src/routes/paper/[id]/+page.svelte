@@ -479,7 +479,7 @@
 							class="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
 							class:text-destructive={airdropError}
 							onclick={airdropPaper}
-							title={airdropError ?? 'AirDrop the Google Drive link to this PDF'}
+							title={airdropError ?? 'AirDrop a shareable link to this PDF'}
 							aria-label="AirDrop Drive link"
 						>
 							<Share class="h-3.5 w-3.5" />

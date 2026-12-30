@@ -11,7 +11,7 @@ import {
 	INBOX_SLUG
 } from './tauri/fs';
 import { loadConfig, saveConfig as persistConfig } from './tauri/config';
-import { storageConfigChanged } from './storage';
+import { applyStorageConfig, resetS3State } from './storage';
 
 // --- Papers store ---
 
@@ -338,12 +338,17 @@ function createConfigStore() {
 		},
 		async load() {
 			value = await loadConfig();
+			applyStorageConfig(value);
 			loaded = true;
 		},
 		async update(patch: Partial<ReosConfig>) {
+			const s3Changed = 's3' in patch;
 			value = { ...value, ...patch };
 			await persistConfig(value);
-			if ('papersDir' in patch) storageConfigChanged();
+			if ('papersDir' in patch || s3Changed) {
+				if (s3Changed) await resetS3State().catch(() => {});
+				applyStorageConfig(value);
+			}
 		}
 	};
 }

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::UNIX_EPOCH;
 
+use tauri::State;
 use tokio::process::Command;
+
+use crate::s3::{S3Manager, SharedS3Manager};
 
 /// Below this many characters we assume the PDF is scanned / image-only and
 /// let the chat fall back to handing Claude the PDF itself.
@@ -16,31 +19,60 @@ fn cache_dir() -> Option<PathBuf> {
 
 /// Plain text of a paper's PDF, for the chat's system prompt.
 ///
-/// Papers live on Google Drive, where the first read of a PDF can take tens of
-/// seconds; letting Claude open the PDF with its Read tool on every chat turn
-/// was the dominant chat latency. We extract the text once with `pdftotext`
-/// and cache it locally, keyed by path + size + mtime so a replaced PDF is
-/// re-extracted. Returns `None` when extraction isn't possible (no
-/// `pdftotext`, or a scanned PDF with no text layer).
+/// In S3/B2 mode, checks a stable key-based text cache first so previously
+/// extracted papers don't even need their PDF re-downloaded after LRU eviction;
+/// on a miss, downloads the PDF into the bounded LRU cache and runs `pdftotext`.
 #[tauri::command]
-pub async fn paper_text(pdf_path: String) -> Result<Option<String>, String> {
+pub async fn paper_text(
+    pdf_path: String,
+    s3_mgr: State<'_, SharedS3Manager>,
+) -> Result<Option<String>, String> {
+    let s3_active = S3Manager::active_config()?.is_some();
+    let s3_cache_file = if s3_active {
+        if let Ok(rel_key) = S3Manager::normalize_key(&pdf_path) {
+            let mut hasher = DefaultHasher::new();
+            "s3-v1".hash(&mut hasher);
+            rel_key.hash(&mut hasher);
+            let key = format!("{:016x}", hasher.finish());
+            cache_dir().map(|d| d.join(format!("{key}.txt")))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(f) = &s3_cache_file {
+        if let Ok(text) = tokio::fs::read_to_string(f).await {
+            return Ok(Some(text));
+        }
+    }
+
+    if s3_active && !tokio::fs::try_exists(&pdf_path).await.unwrap_or(false) {
+        let _ = s3_mgr.ensure_cached_file(&pdf_path).await?;
+    }
+
     let meta = match tokio::fs::metadata(&pdf_path).await {
         Ok(m) => m,
         Err(_) => return Ok(None),
     };
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut hasher = DefaultHasher::new();
-    pdf_path.hash(&mut hasher);
-    meta.len().hash(&mut hasher);
-    mtime.hash(&mut hasher);
-    let key = format!("{:016x}", hasher.finish());
+    let cache_file = if let Some(f) = s3_cache_file {
+        Some(f)
+    } else {
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut hasher = DefaultHasher::new();
+        pdf_path.hash(&mut hasher);
+        meta.len().hash(&mut hasher);
+        mtime.hash(&mut hasher);
+        let key = format!("{:016x}", hasher.finish());
+        cache_dir().map(|d| d.join(format!("{key}.txt")))
+    };
 
-    let cache_file = cache_dir().map(|d| d.join(format!("{key}.txt")));
     if let Some(f) = &cache_file {
         if let Ok(text) = tokio::fs::read_to_string(f).await {
             return Ok(Some(text));

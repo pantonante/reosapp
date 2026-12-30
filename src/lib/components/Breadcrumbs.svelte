@@ -12,7 +12,6 @@
 
 		if (segs.length === 0) return [{ label: 'inbox' }];
 		if (segs[0] === 'library') return [{ label: 'library' }];
-		if (segs[0] === 'graph') return [{ label: 'graph' }];
 
 		if (segs[0] === 'threads') {
 			const out: Crumb[] = [{ label: 'threads', href: '/threads' }];

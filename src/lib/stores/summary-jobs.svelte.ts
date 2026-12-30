@@ -97,8 +97,7 @@ async function persistMetaFromSummary(paper: Paper): Promise<void> {
 		if (!text) return;
 		const { meta } = parseSummaryFrontmatter(text);
 		if (isMetaEmpty(meta)) {
-			// Either no frontmatter or empty arrays. Drop any stale cached row so
-			// the paper doesn't keep showing up on the graph with old data.
+			// Either no frontmatter or empty arrays. Drop any stale cached row.
 			await summaryMeta.remove(paper.id);
 			return;
 		}

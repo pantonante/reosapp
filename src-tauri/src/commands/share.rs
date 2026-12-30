@@ -1,5 +1,7 @@
 use std::process::Command;
 
+use crate::s3::S3Manager;
+
 /// Extended attribute Google Drive for desktop sets on every synced file,
 /// holding the Drive item ID.
 const DRIVE_ITEM_ID_XATTR: &str = "com.google.drivefs.item-id#S";
@@ -13,16 +15,30 @@ fn drive_item_id(path: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || id.is_empty() {
-        return Err("This PDF has no Google Drive ID yet (not synced to Drive?)".to_string());
+        return Err("This PDF has no shareable cloud link (configure Backblaze B2 / S3 or sync to Drive)".to_string());
     }
     Ok(id)
 }
 
-/// Opens the macOS AirDrop sheet with the Google Drive link of the file at
-/// `path`. Returns the link.
+fn shareable_pdf_url(path: &str) -> Result<String, String> {
+    if let Ok((client, _)) = S3Manager::active_client() {
+        let key = S3Manager::normalize_key(path)?;
+        if !key.is_empty() {
+            // 7-day SigV4 presigned GET URL — works even when the PDF is evicted locally!
+            return Ok(client.presign_get(&key, 7 * 86_400));
+        }
+    }
+    Ok(format!(
+        "https://drive.google.com/file/d/{}/view",
+        drive_item_id(path)?
+    ))
+}
+
+/// Opens the macOS AirDrop sheet with a shareable link to the PDF at `path`
+/// (a 7-day presigned Backblaze B2 / S3 URL when S3 mode is active, or a Google Drive link).
 #[tauri::command]
 pub fn airdrop_drive_link(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    let url = format!("https://drive.google.com/file/d/{}/view", drive_item_id(&path)?);
+    let url = shareable_pdf_url(&path)?;
     #[cfg(target_os = "macos")]
     {
         let link = url.clone();

@@ -73,13 +73,44 @@ pub enum ChatEvent {
     Error { session_id: String, message: String },
 }
 
+use crate::s3::SharedS3Manager;
+
 #[tauri::command]
 pub async fn chat_stream(
     app: AppHandle,
     registry: State<'_, ChatRegistry>,
+    s3_mgr: State<'_, SharedS3Manager>,
     args: ChatStreamArgs,
 ) -> Result<(), String> {
     let session_id = args.session_id.clone();
+
+    // When Backblaze B2 / S3 mode is active, materialize the thread/paper workspace
+    // (and any requested PDFs / shared vocabulary) into `~/.reos/cache/files/` on demand.
+    let prepared_s3_dir = match s3_mgr
+        .prepare_cli_workspace(&args.workspace_dir, &args.pdf_paths)
+        .await
+    {
+        Ok(dir) => {
+            if dir.is_some() {
+                if let Some(meta_dir) = &args.reos_meta_dir {
+                    let _ = tokio::fs::create_dir_all(meta_dir).await;
+                    let _ = s3_mgr.ensure_cached_file("_reos/vocabulary.md").await;
+                }
+            }
+            dir
+        }
+        Err(e) => {
+            let msg = format!("Failed preparing B2 workspace for Claude: {e}");
+            let _ = app.emit(
+                "chat:event",
+                ChatEvent::Error {
+                    session_id: session_id.clone(),
+                    message: msg.clone(),
+                },
+            );
+            return Err(msg);
+        }
+    };
 
     // Fail fast with a clear message if the workspace dir doesn't exist —
     // otherwise `cmd.spawn()` produces an opaque OS error that's easy to miss.
@@ -290,6 +321,7 @@ pub async fn chat_stream(
     let app_for_wait = app.clone();
     let sid_wait = session_id.clone();
     let registry_for_wait = registry.0.clone();
+    let s3_for_wait = s3_mgr.inner().clone();
     tauri::async_runtime::spawn(async move {
         let started = std::time::Instant::now();
         let code = match child.wait().await {
@@ -320,6 +352,15 @@ pub async fn chat_stream(
         let _ = tokio::time::timeout(drain, stderr_task).await;
         if let Some(path) = context_file {
             let _ = tokio::fs::remove_file(path).await;
+        }
+        // Upload any files Claude created/edited (summary.md, figures/*, notes/*) to B2
+        // BEFORE emitting `done`, so frontend post-run hooks read the fresh state immediately.
+        if let Some(rel_dir) = &prepared_s3_dir {
+            match s3_for_wait.sync_cli_workspace_back(rel_dir).await {
+                Ok(n) if n > 0 => eprintln!("[chat_stream:{sid_wait}] synced {n} file(s) to S3/B2"),
+                Ok(_) => {}
+                Err(e) => eprintln!("[chat_stream:{sid_wait}] S3 sync back failed: {e}"),
+            }
         }
         if let Ok(mut guard) = registry_for_wait.lock() {
             guard.remove(&sid_wait);

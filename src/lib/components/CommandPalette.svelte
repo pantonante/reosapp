@@ -8,6 +8,7 @@
 		Inbox,
 		Library,
 		Layers,
+		Archive,
 		Plus,
 		RefreshCw,
 		Settings,
@@ -30,9 +31,10 @@
 
 	const navActions = [
 		{ label: 'Inbox', icon: Inbox, run: () => goto('/') },
+		{ label: 'Threads', icon: Layers, run: () => goto('/threads') },
 		{ label: 'Queue', icon: ListTodo, run: () => goto('/queue') },
 		{ label: 'Library', icon: Library, run: () => goto('/library') },
-		{ label: 'Threads', icon: Layers, run: () => goto('/threads') },
+		{ label: 'Archive', icon: Archive, run: () => goto('/archive') },
 		{ label: 'Settings', icon: Settings, run: () => goto('/settings') }
 	];
 

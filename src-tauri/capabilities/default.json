@@ -15,6 +15,13 @@
     "fs:allow-home-write-recursive",
     "fs:allow-document-read-recursive",
     "fs:allow-document-write-recursive",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$HOME/.reos" },
+        { "path": "$HOME/.reos/**" }
+      ]
+    },
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",
