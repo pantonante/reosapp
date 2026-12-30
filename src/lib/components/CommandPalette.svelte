@@ -42,6 +42,11 @@
 		{ label: 'Add paper', icon: Plus, run: () => (ui.addPaperOpen = true) },
 		{ label: 'New thread', icon: FolderPlus, run: () => (ui.newThreadOpen = true) },
 		{
+			label: 'Suggest threads for Inbox',
+			icon: Sparkles,
+			run: () => ui.openThreadProposal([])
+		},
+		{
 			label: 'Generate missing summaries',
 			icon: Sparkles,
 			run: () => {

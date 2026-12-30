@@ -54,6 +54,7 @@ pub fn run() {
             commands::paper_text::paper_text,
             commands::extract::extract_pdf_metadata,
             commands::extract::extract_webpage_metadata,
+            commands::propose_threads::propose_thread_assignments,
             commands::finder::reveal_in_finder,
             commands::share::airdrop_drive_link,
             commands::s3::s3_test_connection,

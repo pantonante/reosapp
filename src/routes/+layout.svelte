@@ -13,6 +13,7 @@
 	import AddPaperModal from '$lib/components/AddPaperModal.svelte';
 	import NewThreadModal from '$lib/components/NewThreadModal.svelte';
 	import BulkSummaryModal from '$lib/components/BulkSummaryModal.svelte';
+	import ThreadProposalModal from '$lib/components/ThreadProposalModal.svelte';
 	import FirstRunWizard from '$lib/components/FirstRunWizard.svelte';
 	import ThreadView from '$lib/components/ThreadView.svelte';
 	import { cn } from '$lib/utils/cn';
@@ -213,4 +214,5 @@
 	<AddPaperModal />
 	<NewThreadModal />
 	<BulkSummaryModal />
+	<ThreadProposalModal />
 {/if}
