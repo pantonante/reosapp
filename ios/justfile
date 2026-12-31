@@ -1,0 +1,61 @@
+# Re:OS iPhone and iPad app. `just` regenerates ReOS.xcodeproj from project.yml;
+# `just build` compiles for the simulator to check everything builds.
+
+default: project
+
+project: web
+    xcodegen generate
+
+# Bundle the iPad's summary/note renderer (needs `npm install` in the repo root).
+web:
+    ../node_modules/.bin/vite build --config web/vite.config.ts
+
+build: project
+    xcodebuild -project ReOS.xcodeproj -scheme ReOS \
+        -destination 'generic/platform=iOS Simulator' -configuration Debug \
+        -derivedDataPath build build
+
+open: project
+    open ReOS.xcodeproj
+
+# Build dist/ReOS-<version>.ipa (iPhone and iPad) to sideload with iloader /
+# SideStore, which re-sign it with your Apple ID. The version is
+# MARKETING_VERSION in project.yml.
+ipa: project
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Unsigned archive: no Xcode account or provisioning profile needed.
+    archive="$PWD/build/ReOS.xcarchive"
+    rm -rf "$archive"
+    xcodebuild archive -quiet -project ReOS.xcodeproj -scheme ReOS -configuration Release \
+        -destination 'generic/platform=iOS' -derivedDataPath build -archivePath "$archive" CODE_SIGNING_ALLOWED=NO
+    app="$archive/Products/Applications/ReOS.app"
+    version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")
+    mkdir -p dist
+    out="$PWD/dist/ReOS-$version.ipa"
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    mkdir "$stage/Payload"
+    ditto "$app" "$stage/Payload/ReOS.app"
+    rm -f "$out"
+    (cd "$stage" && zip -qry "$out" Payload)
+    echo "IPA ready: $out"
+    open -R "$out"
+
+clean:
+    rm -rf build ReOS.xcodeproj
+
+# Drive the iPad app against a sample library (test/fake_s3.py), two simulators
+# at a time. `device` is an iPad simulator's name; it's created if missing.
+test device="ReOS iPad": project
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p build
+    xcrun simctl list devices available | grep -qF "{{device}} (" || xcrun simctl create "{{device}}" com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB
+    python3 -u test/fake_s3.py > build/fake_s3.log & server=$!
+    trap 'kill $server 2>/dev/null || true' EXIT
+    xcodebuild test -quiet -project ReOS.xcodeproj -scheme ReOS -derivedDataPath build \
+        -destination "platform=iOS Simulator,name={{device}}" -parallel-testing-enabled YES -parallel-testing-worker-count 2
+    # The app must have read the library, and never written to it or fetched chats.
+    grep -q "GET /reos" build/fake_s3.log
+    if grep -E "WRITE REFUSED|/chats/" build/fake_s3.log; then exit 1; fi
