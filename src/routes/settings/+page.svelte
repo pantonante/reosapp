@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button, Card, Input } from '$lib/components/ui';
+	import IphoneShortcutCard from '$lib/components/IphoneShortcutCard.svelte';
 	import { config, papers, summaryMeta, threads } from '$lib/stores.svelte';
 	import { rebuildCache, type RebuildResult } from '$lib/tauri/rebuild';
 	import { db } from '$lib/tauri/db';
@@ -620,6 +621,8 @@
 			</div>
 		{/if}
 	</Card>
+
+	<IphoneShortcutCard />
 
 	<Card class="p-6">
 		<h2 class="text-sm font-semibold">Theme</h2>

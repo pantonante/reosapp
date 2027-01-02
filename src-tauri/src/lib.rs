@@ -1,3 +1,4 @@
+mod b2;
 mod commands;
 mod error;
 pub mod s3;
@@ -23,6 +24,7 @@ pub fn run() {
         )
         .manage(commands::chat::ChatRegistry::default())
         .manage(s3_mgr)
+        .manage(b2::Incoming::default())
         .setup(move |app| {
             commands::config::ensure_config_dir().map_err(|e| e.to_string())?;
             // Enforce configured local cache budget on startup so cache never grows unboundedly.
@@ -57,6 +59,10 @@ pub fn run() {
             commands::propose_threads::propose_thread_assignments,
             commands::finder::reveal_in_finder,
             commands::share::airdrop_drive_link,
+            commands::share::airdrop_file,
+            commands::ios_shortcut::incoming_links,
+            commands::ios_shortcut::remove_incoming_link,
+            commands::ios_shortcut::create_ios_shortcut,
             commands::s3::s3_test_connection,
             commands::s3::s3_storage_root,
             commands::s3::s3_reset_state,

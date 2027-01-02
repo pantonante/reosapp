@@ -18,6 +18,8 @@ Everything lives in plain folders on your disk. No account and no lock-in. The l
 
 Paste an **arXiv**, **AlphaXiv**, **bioRxiv** or **medRxiv** link or ID and Re:OS fetches the metadata and the PDF. You can also drop in **any PDF**; Claude reads it and fills in title, authors and abstract for you. Or save a **web page** as a paper: blog posts, docs and reports get the same summary and chat as a PDF.
 
+On an **iPhone**, save the page you're reading straight from Safari's share sheet. With a library in Backblaze B2, **Settings → Save from iPhone** creates a Shortcut for it, no app needed. The Shortcut saves only the link. It shows up in your Inbox on the Mac, where you choose to import it, open it or delete it.
+
 ## Summaries written for builders
 
 Each paper gets a practical summary written by Claude. It covers what the paper does, what's new, and whether it matters, without the academic padding. Key figures and tables are cropped out of the PDF and placed inline. Summarize one paper or a whole thread in one go, and rate papers as you get through them.

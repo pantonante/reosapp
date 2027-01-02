@@ -5,8 +5,10 @@
 	import QueueButton from '$lib/components/QueueButton.svelte';
 	import { goto } from '$app/navigation';
 	import { Badge, Button } from '$lib/components/ui';
-	import { Plus, Sparkles, Trash2 } from 'lucide-svelte';
+	import { ExternalLink, Loader2, Plus, Sparkles, Trash2 } from 'lucide-svelte';
 	import { ui } from '$lib/stores.svelte';
+	import { incoming } from '$lib/stores/incoming.svelte';
+	import { openExternal } from '$lib/tauri/shell';
 	import { ask } from '@tauri-apps/plugin-dialog';
 	import { renderTitleHtml } from '$lib/utils/render-title';
 	import { cn } from '$lib/utils/cn';
@@ -108,6 +110,53 @@
 			</Button>
 		</div>
 	</header>
+
+	{#if incoming.links.length > 0}
+		<section>
+			<h2 class="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+				Saved from iPhone
+				<span class="ml-2 font-mono text-[10px] text-muted-foreground/80">{incoming.links.length}</span>
+			</h2>
+			<ul class="divide-y divide-border/40 rounded-md border border-border/60">
+				{#each incoming.links as link (link.fileId)}
+					{@const busy = incoming.busy(link)}
+					{@const error = incoming.error(link)}
+					{@const inLibrary = incoming.inLibrary(link)}
+					<li class="flex items-center gap-3 px-3 py-2">
+						<div class="min-w-0 flex-1 text-xs">
+							<p class="truncate font-mono" title={link.url}>{link.url.replace(/^https?:\/\/(www\.)?/, '')}</p>
+							{#if error}
+								<p class="truncate text-destructive" title={error}>{error}</p>
+							{:else if inLibrary && !busy}
+								<p class="text-muted-foreground">Already in your library</p>
+							{/if}
+						</div>
+						<div class="flex shrink-0 items-center gap-2">
+							{#if !inLibrary || busy === 'importing'}
+								<Button disabled={!!busy || !link.source} onclick={() => incoming.import(link)}>
+									{#if busy === 'importing'}
+										<Loader2 class="h-4 w-4 animate-spin" />
+										Importing…
+									{:else}
+										<Plus class="h-4 w-4" />
+										Import
+									{/if}
+								</Button>
+							{/if}
+							<Button variant="outline" disabled={!link.source} onclick={() => openExternal(link.url)}>
+								<ExternalLink class="h-4 w-4" />
+								Open
+							</Button>
+							<Button variant="outline" disabled={!!busy} onclick={() => incoming.remove(link)}>
+								<Trash2 class="h-4 w-4" />
+								Delete
+							</Button>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
 
 	{#if reading.length > 0}
 		<section>

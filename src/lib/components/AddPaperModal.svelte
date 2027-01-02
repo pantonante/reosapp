@@ -1,15 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { Button, Dialog, Input } from '$lib/components/ui';
-	import { canonicalizeArxivInput, extractArxivId, fetchArxivPaper, downloadArxivPdf } from '$lib/arxiv';
-	import {
-		extractBiorxivRef,
-		biorxivPaperId,
-		fetchBiorxivPaper,
-		downloadBiorxivPdf,
-		type BiorxivRef
-	} from '$lib/biorxiv';
-	import { prepareWebSource } from '$lib/web';
+	import { canonicalizeArxivInput, extractArxivId } from '$lib/arxiv';
+	import { resolvePaperSource } from '$lib/paper-source';
 	import type { Paper } from '$lib/types';
 	import { writePaperPdf, removePaperFolder } from '$lib/tauri/fs';
 	import { extractPdfMetadata, extractWebpageMetadata } from '$lib/tauri/extract';
@@ -102,28 +95,13 @@
 		if (!trimmed) return;
 		const canonicalInput = canonicalizeArxivInput(trimmed);
 		if (canonicalInput !== trimmed) raw = canonicalInput;
-		// bioRxiv/medRxiv links (and bare dated DOIs) get the preprint pipeline,
-		// not the generic webpage one.
-		const biorxivRef = extractBiorxivRef(canonicalInput);
-		if (biorxivRef) {
-			await importFromBiorxiv(biorxivRef);
+		const source = await resolvePaperSource(canonicalInput);
+		if (source?.kind === 'preprint') {
+			await importRemotePaper(source.arxivId, source.fetchPaper, source.downloadPdf);
 			return;
 		}
-		// If the input is a non-arxiv URL, take the webpage path even when the
-		// Arxiv regex happens to match a number pattern inside the URL (e.g.
-		// `example.com/2024.0123/...`). Only short-circuit to Arxiv when the
-		// URL host is arxiv.org or the input isn't a URL at all.
-		const prepared = await prepareWebSource(canonicalInput);
-		const isArxivHost = prepared
-			? /(^|\.)arxiv\.org$/i.test(new URL(prepared.normalizedUrl).hostname)
-			: false;
-		const arxivId = extractArxivId(canonicalInput);
-		if (arxivId && (isArxivHost || !prepared)) {
-			await importFromArxivId(arxivId);
-			return;
-		}
-		if (prepared) {
-			await importFromWebpage(prepared.normalizedUrl, prepared.webId);
+		if (source) {
+			await importFromWebpage(source.url, source.webId);
 			return;
 		}
 		error = 'Could not parse an Arxiv ID or URL from that input.';
@@ -158,22 +136,6 @@
 			error = e instanceof Error ? e.message : String(e);
 			busy = false;
 		}
-	}
-
-	async function importFromArxivId(arxivId: string) {
-		await importRemotePaper(
-			arxivId,
-			() => fetchArxivPaper(arxivId),
-			() => downloadArxivPdf(arxivId)
-		);
-	}
-
-	async function importFromBiorxiv(ref: BiorxivRef) {
-		await importRemotePaper(
-			biorxivPaperId(ref),
-			() => fetchBiorxivPaper(ref),
-			(paper) => downloadBiorxivPdf(paper.arxivUrl)
-		);
 	}
 
 	async function importFromWebpage(normalizedUrl: string, webId: string) {

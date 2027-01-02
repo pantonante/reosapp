@@ -25,6 +25,7 @@
 		syncExternalChanges
 	} from '$lib/tauri/external-sync';
 	import { startSnapshots } from '$lib/tauri/snapshot';
+	import { incoming } from '$lib/stores/incoming.svelte';
 	import { notesSync } from '$lib/stores/notes.svelte';
 	import { handleTextZoomKey } from '$lib/text-zoom.svelte';
 
@@ -73,6 +74,8 @@
 				await Promise.all([papers.reload(), threads.reload(), summaryMeta.reload()]);
 			} else if (changed) await Promise.all([papers.reload(), threads.reload()]);
 			if (stale) notesSync.revision++;
+			// Only lists links saved from the iPhone; the Inbox offers to import them.
+			if (opts.full) void incoming.check(opts.now);
 		} catch (e) {
 			console.error('[reos] external sync failed', e);
 		} finally {
