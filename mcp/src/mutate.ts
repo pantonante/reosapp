@@ -4,7 +4,7 @@
 // in ../../src/lib/tauri/fs.ts; note files mirror ../../src/lib/tauri/notes.ts.
 //
 // The app reads from a SQLite cache, not the disk, so every write here ends
-// with touchExternalChanges(): the app polls _reos/external-changes.json and
+// with touchExternalChanges(): the app checks _reos/external-changes.json and
 // pulls new threads/papers into its cache (src/lib/tauri/external-sync.ts)
 // and re-reads the open thread's notes.
 

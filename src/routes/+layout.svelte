@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { onMount } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { config, papers, summaryMeta, threads, ui } from '$lib/stores.svelte';
 	import { isS3Configured } from '$lib/types';
@@ -31,27 +32,33 @@
 	let booting = $state(true);
 
 	// Changes made outside the app (the MCP server, the iPhone/iPad apps) land
-	// on disk only; pull them into the cache on focus and on a short poll.
-	const EXTERNAL_SYNC_INTERVAL_MS = 5000;
+	// on disk only. They are pulled into the cache when you do something: focus
+	// the window, open a thread/paper/page, or press Cmd+R. There is deliberately
+	// no timer: in S3 mode every check is a billed request (Backblaze caps free
+	// ones per day), and an idle or sleeping app should make none.
+	const AUTO_SYNC_MIN_INTERVAL_MS = 5000;
+	let lastSyncAt = 0;
 	let syncing = false;
 
 	// Pruning lists every thread folder, so it runs on boot/focus (throttled)
-	// rather than on the 5s poll — and whenever an outside writer bumped the
+	// rather than on every navigation — and whenever an outside writer bumped the
 	// change stamp, since that is how deletions on other devices arrive.
 	const PRUNE_MIN_INTERVAL_MS = 30_000;
 	let lastPruneAt = 0;
 
 	// `full` also compares every meta.json with the cache even when the change
 	// stamp didn't move (throttled like pruning), to catch writers that can't
-	// bump it. `now` skips the throttle (after a Claude run).
+	// bump it. `now` skips the throttles (Cmd+R, or after a Claude run).
 	let pendingNow = false;
 	async function pullExternalChanges(opts: { full?: boolean; now?: boolean } = {}) {
 		if (!papers.loaded) return;
 		if (syncing) {
-			// Don't drop a post-Claude-run check behind a routine poll.
+			// Don't drop an explicit refresh behind a routine check.
 			if (opts.now) pendingNow = true;
 			return;
 		}
+		if (!opts.now && Date.now() - lastSyncAt < AUTO_SYNC_MIN_INTERVAL_MS) return;
+		lastSyncAt = Date.now();
 		syncing = true;
 		try {
 			const due = opts.now || Date.now() - lastPruneAt >= PRUNE_MIN_INTERVAL_MS;
@@ -77,10 +84,18 @@
 		}
 	}
 
+	afterNavigate(() => void pullExternalChanges());
+
+	// Cmd/Ctrl+R syncs in place, keeping tabs, scroll and unsaved typing.
+	function handleRefreshKey(e: KeyboardEvent) {
+		if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+		if (e.key.toLowerCase() !== 'r') return;
+		if (booting || needsWizard) return;
+		e.preventDefault();
+		if (!e.repeat) void pullExternalChanges({ full: true, now: true });
+	}
+
 	onMount(() => {
-		const onVisible = () => {
-			if (document.visibilityState === 'visible') void pullExternalChanges({ full: true });
-		};
 		const onFocus = () => void pullExternalChanges({ full: true });
 		const onTouched = () => {
 			notesSync.revision++;
@@ -88,8 +103,6 @@
 		};
 		window.addEventListener('focus', onFocus);
 		window.addEventListener(LIBRARY_TOUCHED_EVENT, onTouched);
-		document.addEventListener('visibilitychange', onVisible);
-		const timer = setInterval(() => void pullExternalChanges(), EXTERNAL_SYNC_INTERVAL_MS);
 
 		(async () => {
 			theme.apply();
@@ -108,8 +121,6 @@
 		return () => {
 			window.removeEventListener('focus', onFocus);
 			window.removeEventListener(LIBRARY_TOUCHED_EVENT, onTouched);
-			document.removeEventListener('visibilitychange', onVisible);
-			clearInterval(timer);
 		};
 	});
 
@@ -170,6 +181,7 @@
 	onkeydown={(e) => {
 		handleTextZoomKey(e);
 		handleNewPaperKey(e);
+		handleRefreshKey(e);
 	}}
 />
 

@@ -1,10 +1,11 @@
 // Pulls changes written to the library by something other than this app into
 // the SQLite cache. Cooperating writers (the MCP server, the iPhone/iPad
-// apps) bump `_reos/external-changes.json`, so the 5 s poll only rescans when
+// apps) bump `_reos/external-changes.json`, so a routine check only rescans when
 // that stamp is newer than the last one we synced — a single small file read.
 // Writers that can't bump it (Claude editing files during a chat or summary,
 // Finder, another Mac running Re:OS on the same Drive folder) are caught by a
-// forced full pass: on boot, on window focus, and after each Claude run.
+// forced full pass: on boot, on window focus, on Cmd+R, and after each Claude
+// run. Nothing runs on a timer.
 //
 // On a fresh stamp we pick up: new threads and papers, papers whose folder
 // moved to another thread, PDFs attached to papers that had none, and edits

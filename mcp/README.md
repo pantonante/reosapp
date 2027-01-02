@@ -7,7 +7,7 @@ MCP (Model Context Protocol) server for the Re:OS paper library. Lets Claude Cod
 - Bootstraps from `~/.reos/config.json` → `papersDir` (the same config the app writes).
 - Works on the library **directly on disk** — the filesystem is Re:OS's source of truth. It never touches the app's SQLite cache, so it works whether or not the app is running.
 - **Read-only except five write tools**: `create_thread` and `add_paper` create new folders/files (`threads/<slug>/meta.json`, `papers/<id>/{meta.json,paper.pdf}`), and `add_paper` may move a paper's folder out of the inbox into a thread. `move_paper` moves a paper's folder between threads (or to/from the inbox). `create_note` / `update_note` write thread notes (`threads/<slug>/notes/<id>.md`) or paper notes (`threads/<slug>/papers/<id>/notes/<id>.md`) and copy embedded media into that `notes/media/`; notes are the only files ever edited in place. A paper's `notes.md` (the user's quick notes) is only ever read. Nothing is ever deleted. The read path (`store.ts`) only imports `readFile`/`readdir`/`stat`; all writes live in `mutate.ts`.
-- **App sync**: every write bumps `_reos/external-changes.json`. The app polls that marker (on focus and every 5s) and pulls new threads/papers into its cache (`src/lib/tauri/external-sync.ts`) — no manual "Rebuild cache" needed.
+- **App sync**: every write bumps `_reos/external-changes.json`. The app checks that marker when its window gets focus, when you open a thread or paper, and on ⌘R (never on a timer), and pulls new threads/papers into its cache (`src/lib/tauri/external-sync.ts`) — no manual "Rebuild cache" needed.
 - No PDF text extraction: tools return the absolute `paper.pdf` path and the client reads the PDF natively.
 
 On-disk layout it reads:

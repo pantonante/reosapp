@@ -52,7 +52,7 @@ Re:OS ships an **MCP server** (`mcp/`) that gives Claude direct access to your l
 - add papers from arXiv, bioRxiv, medRxiv, DOIs, publisher pages, PubMed Central or local PDFs. It hunts down an open-access PDF when there is one, and it never adds a paper twice;
 - create threads, file papers into them, and write notes — on a thread or on a single paper — that cite papers inline.
 
-Changes made through MCP show up in the open app within seconds. So you can say *"do a literature review on diffusion policies and put it in a new thread"* and watch the thread fill in.
+Changes made through MCP show up when you switch back to the app, open a thread, or press ⌘R. So you can say *"do a literature review on diffusion policies and put it in a new thread"* and find the thread filled in.
 
 ## Your files, your library
 
